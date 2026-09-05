@@ -1,0 +1,13 @@
+/**
+ * Símbolos de inyección para los puertos. Los casos de uso son clases TS
+ * puras (sin decoradores de Nest) por diseño — estos tokens son lo que le
+ * permite a Nest wireearlos con adaptadores concretos sin que el dominio ni
+ * la aplicación sepan que Nest existe.
+ */
+export const SITE_REPOSITORY = Symbol("SiteRepository");
+export const USER_REPOSITORY = Symbol("UserRepository");
+export const CHARGER_REPOSITORY = Symbol("ChargerRepository");
+export const CHARGING_SESSION_REPOSITORY = Symbol("ChargingSessionRepository");
+export const TELEMETRY_REPOSITORY = Symbol("TelemetryRepository");
+export const CENTRAL_GATEWAY = Symbol("CentralGatewayPort");
+export const CLOCK = Symbol("ClockPort");

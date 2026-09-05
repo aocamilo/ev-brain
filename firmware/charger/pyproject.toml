@@ -1,0 +1,22 @@
+[project]
+name = "ev-brain-charger"
+version = "0.1.0"
+description = "Firmware de la ESP32 Cargador — dominio y protocolo testeables en CPython"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "../common", "stubs"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["core", "ports", "app"]

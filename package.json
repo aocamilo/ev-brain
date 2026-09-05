@@ -1,0 +1,14 @@
+{
+  "name": "ev-brain",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm --filter api start:dev",
+    "dev:web": "pnpm --filter web dev",
+    "test": "pnpm --filter api test",
+    "db:migrate": "pnpm --filter api db:migrate",
+    "db:seed": "pnpm --filter api db:seed",
+    "compose:up": "docker compose up -d",
+    "compose:down": "docker compose down",
+    "compose:logs": "docker compose logs -f"
+  }
+}

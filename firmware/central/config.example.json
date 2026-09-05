@@ -1,0 +1,16 @@
+{
+  "wifi_ssid": "nombre-red-del-conjunto",
+  "wifi_password": "clave-red-del-conjunto",
+  "site_id": "uuid-del-conjunto",
+  "site_id_hash": 3735928559,
+  "site_key_hex": "0011223344556677",
+  "mqtt_host": "broker.ev-brain.example.com",
+  "mqtt_port": 8883,
+  "mqtt_tls": true,
+  "mqtt_user": "central-<site_id>",
+  "mqtt_password": "credencial-generada-en-aprovisionamiento",
+  "configured_max_current_ma": 120000,
+  "site_capacity_ma": 140000,
+  "safety_factor": 0.9,
+  "static_fallback_current_ma": 60000
+}

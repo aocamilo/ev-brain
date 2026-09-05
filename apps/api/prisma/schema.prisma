@@ -1,0 +1,196 @@
+// Recorte mínimo del modelo de datos completo (docs/31-modelo-de-datos.md).
+// Sin multi-tenancy real, sin RLS — un solo Site de prueba por ahora.
+// Ver el plan aprobado para el detalle de cada decisión (openKey, Float
+// para safetyFactor, etc).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Site {
+  id                      String    @id @default(uuid())
+  mqttSiteId              String    @unique
+  name                    String
+  maxSiteCurrentMa        Int
+  siteCapacityMa          Int
+  // Float, NUNCA Decimal: Prisma serializa Decimal como string, y
+  // main.py::_on_config multiplica safety_factor directo contra un int —
+  // un string ahí revienta budget.available_ma() en el dispositivo.
+  safetyFactor            Float
+  staticFallbackCurrentMa Int
+  pricePerKwhCents        Int
+  centralStatus           String    @default("unknown")
+  centralLastSeenAt       DateTime?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+
+  users             User[]
+  chargers          Charger[]
+  chargingSessions  ChargingSession[]
+  telemetrySamples  TelemetrySample[]
+}
+
+model User {
+  id     String @id @default(uuid())
+  siteId String
+  email  String @unique
+  // "resident" | "site_admin" ("super_admin" reservado para cuando haya multi-tenancy).
+  role         String   @default("resident")
+  balanceCents Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // --- Campos exigidos por el adapter de Prisma de Better Auth
+  // (docs.better-auth.com/concepts/database#core-schema) — una sola
+  // identidad fusionada, no un User de negocio separado del de auth. ---
+  name          String
+  emailVerified Boolean @default(false)
+  image         String?
+
+  site               Site                @relation(fields: [siteId], references: [id])
+  chargers           Charger[]
+  chargingSessions   ChargingSession[]
+  walletTransactions WalletTransaction[]
+  sessions           Session[]
+  accounts           Account[]
+
+  @@index([siteId])
+}
+
+// A partir de acá, tablas propias de Better Auth (sesiones y proveedores de
+// login) — nada de esto lo toca el dominio ni los casos de uso, solo el
+// adapter de auth.
+
+model Session {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Account {
+  id                    String    @id @default(uuid())
+  userId                String
+  accountId             String
+  providerId            String
+  accessToken           String?
+  refreshToken          String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  idToken               String?
+  // Solo se usa si algún día se habilita email+password; con emailOTP queda
+  // vacío siempre.
+  password  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+}
+
+model Verification {
+  id         String   @id @default(uuid())
+  identifier String
+  // El código OTP (u otro valor de verificación) vive acá.
+  value     String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([identifier])
+}
+
+model Charger {
+  id           String   @id @default(uuid())
+  siteId       String
+  // El u16 del protocolo ESP-NOW (docs/10-protocolo-espnow.md), único
+  // dentro de un site, no globalmente.
+  chargerId    Int
+  userId       String?
+  deviceUid    String?
+  maxCurrentMa Int
+  status       String   @default("enabled")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  site             Site              @relation(fields: [siteId], references: [id])
+  user             User?             @relation(fields: [userId], references: [id])
+  chargingSessions ChargingSession[]
+
+  @@unique([siteId, chargerId])
+}
+
+model ChargingSession {
+  id                String    @id @default(uuid())
+  siteId            String
+  chargerRefId      String
+  // Denormalizado a propósito: los eventos MQTT llegan con (site_id,
+  // charger_id), no con el id interno del Charger — resolver la sesión
+  // abierta sin join.
+  chargerId         Int
+  userId            String
+  startedAt         DateTime  @default(now())
+  endedAt           DateTime?
+  grantedCurrentMa  Int
+  grantedQuotaWh    Int
+  totalEnergyWh     Int       @default(0)
+  costCents         Int?
+  endReason         String?
+  // "{siteId}:{chargerId}" mientras está abierta, null al cerrarla.
+  // Postgres permite múltiples NULL en un índice único: esto impone "como
+  // mucho una sesión abierta por cargador" a nivel de base de datos, y hace
+  // la liquidación idempotente frente a reentregas QoS 1.
+  openKey           String?   @unique
+
+  site              Site               @relation(fields: [siteId], references: [id])
+  chargerRef        Charger            @relation(fields: [chargerRefId], references: [id])
+  user              User               @relation(fields: [userId], references: [id])
+  walletTransaction WalletTransaction?
+
+  @@index([siteId, chargerId])
+}
+
+model WalletTransaction {
+  id          String   @id @default(uuid())
+  userId      String
+  // Negativo para consumo de sesión, positivo para recargas (futuro/WOMPI).
+  amountCents Int
+  type        String
+  // Único: segunda red de seguridad anti doble-cobro, además de openKey.
+  sessionId   String?  @unique
+  createdAt   DateTime @default(now())
+
+  user    User             @relation(fields: [userId], references: [id])
+  session ChargingSession? @relation(fields: [sessionId], references: [id])
+
+  @@index([userId])
+}
+
+model TelemetrySample {
+  id            BigInt   @id @default(autoincrement())
+  siteId        String
+  chargerId     Int
+  currentMa     Int
+  energyWhDelta Int
+  recordedAt    DateTime @default(now())
+
+  site Site @relation(fields: [siteId], references: [id])
+
+  @@index([siteId, chargerId, recordedAt])
+}
