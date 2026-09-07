@@ -1,14 +1,17 @@
 import { Module } from "@nestjs/common";
 import { PersistenceModule } from "../infrastructure/persistence/persistence.module";
 import { MqttGatewayModule } from "../infrastructure/mqtt/mqtt-gateway.module";
+import { PaymentsModule } from "../infrastructure/payments/payments.module";
 import {
   CENTRAL_GATEWAY,
   CHARGER_REPOSITORY,
   CHARGING_SESSION_REPOSITORY,
   CLOCK,
+  PAYMENT_GATEWAY,
   SITE_REPOSITORY,
   TELEMETRY_REPOSITORY,
   USER_REPOSITORY,
+  WALLET_TRANSACTION_REPOSITORY,
 } from "./tokens";
 import { AuthorizeChargeUseCase } from "./use-cases/authorize-charge.use-case";
 import { SettleChargingSessionUseCase } from "./use-cases/settle-charging-session.use-case";
@@ -20,6 +23,8 @@ import { GetResidentSummaryUseCase } from "./use-cases/get-resident-summary.use-
 import { ListResidentSessionsUseCase } from "./use-cases/list-resident-sessions.use-case";
 import { UpdateSiteConfigUseCase } from "./use-cases/update-site-config.use-case";
 import { UpdateChargerUseCase } from "./use-cases/update-charger.use-case";
+import { InitiateTopUpUseCase } from "./use-cases/initiate-top-up.use-case";
+import { ConfirmTopUpUseCase } from "./use-cases/confirm-top-up.use-case";
 
 /**
  * Los casos de uso son clases TS puras, sin @Injectable() ni decoradores de
@@ -28,7 +33,7 @@ import { UpdateChargerUseCase } from "./use-cases/update-charger.use-case";
  * sabe que Nest existe.
  */
 @Module({
-  imports: [PersistenceModule, MqttGatewayModule],
+  imports: [PersistenceModule, MqttGatewayModule, PaymentsModule],
   providers: [
     {
       provide: PublishSiteConfigUseCase,
@@ -84,6 +89,21 @@ import { UpdateChargerUseCase } from "./use-cases/update-charger.use-case";
       useFactory: (chargerRepo) => new UpdateChargerUseCase(chargerRepo),
       inject: [CHARGER_REPOSITORY],
     },
+    {
+      provide: InitiateTopUpUseCase,
+      useFactory: (gateway, walletRepo) =>
+        new InitiateTopUpUseCase(
+          gateway,
+          walletRepo,
+          process.env.WOMPI_REDIRECT_URL ?? `${process.env.WEB_ORIGIN ?? "http://localhost:5173"}/app`,
+        ),
+      inject: [PAYMENT_GATEWAY, WALLET_TRANSACTION_REPOSITORY],
+    },
+    {
+      provide: ConfirmTopUpUseCase,
+      useFactory: (gateway, walletRepo) => new ConfirmTopUpUseCase(gateway, walletRepo),
+      inject: [PAYMENT_GATEWAY, WALLET_TRANSACTION_REPOSITORY],
+    },
   ],
   exports: [
     AuthorizeChargeUseCase,
@@ -96,6 +116,8 @@ import { UpdateChargerUseCase } from "./use-cases/update-charger.use-case";
     ListResidentSessionsUseCase,
     UpdateSiteConfigUseCase,
     UpdateChargerUseCase,
+    InitiateTopUpUseCase,
+    ConfirmTopUpUseCase,
   ],
 })
 export class ApplicationModule {}
