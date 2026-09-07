@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { Loader2, Mail, ShieldCheck, Zap } from "lucide-react";
 import { Navigate } from "react-router";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -50,32 +51,40 @@ export function LoginPage() {
   }
 
   return (
-    <div className="min-h-svh flex items-center justify-center p-4">
-      <Card className="w-full max-w-sm">
+    <div className="min-h-svh flex items-center justify-center bg-gradient-to-b from-secondary/50 to-background p-4">
+      <Card className="w-full max-w-sm border-t-4 border-t-primary shadow-lg shadow-primary/5">
         <CardHeader>
-          <CardTitle>EV-Brain</CardTitle>
+          <div className="mb-1 flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
+            <Zap className="size-6" fill="currentColor" />
+          </div>
+          <CardTitle className="text-xl">EV-Brain</CardTitle>
           <CardDescription>
             {step === "email" ? "Ingresa con el correo que te dio el administrador del conjunto." : `Código enviado a ${email}`}
           </CardDescription>
         </CardHeader>
         {step === "email" ? (
-          <form onSubmit={handleSendOtp}>
+          <form key="email" onSubmit={handleSendOtp} className="animate-in fade-in slide-in-from-left-2 duration-300">
             <CardContent className="flex flex-col gap-4">
               <div className="flex flex-col gap-2">
                 <Label htmlFor="email">Correo</Label>
-                <Input
-                  id="email"
-                  type="email"
-                  required
-                  autoFocus
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="residente@ejemplo.com"
-                />
+                <div className="relative">
+                  <Mail className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    id="email"
+                    type="email"
+                    required
+                    autoFocus
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="residente@ejemplo.com"
+                    className="pl-9"
+                  />
+                </div>
               </div>
             </CardContent>
             <CardFooter className="flex flex-col gap-3">
               <Button type="submit" className="w-full" disabled={submitting}>
+                {submitting && <Loader2 className="size-4 animate-spin" />}
                 Enviar código
               </Button>
               {authConfig?.googleEnabled && (
@@ -86,23 +95,28 @@ export function LoginPage() {
             </CardFooter>
           </form>
         ) : (
-          <form onSubmit={handleVerifyOtp}>
+          <form key="otp" onSubmit={handleVerifyOtp} className="animate-in fade-in slide-in-from-right-2 duration-300">
             <CardContent className="flex flex-col gap-4">
               <div className="flex flex-col gap-2">
                 <Label htmlFor="otp">Código de 6 dígitos</Label>
-                <Input
-                  id="otp"
-                  inputMode="numeric"
-                  required
-                  autoFocus
-                  value={otp}
-                  onChange={(e) => setOtp(e.target.value)}
-                  placeholder="123456"
-                />
+                <div className="relative">
+                  <ShieldCheck className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    id="otp"
+                    inputMode="numeric"
+                    required
+                    autoFocus
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value)}
+                    placeholder="123456"
+                    className="pl-9 tracking-[0.3em] font-mono"
+                  />
+                </div>
               </div>
             </CardContent>
             <CardFooter className="flex flex-col gap-3">
               <Button type="submit" className="w-full" disabled={submitting}>
+                {submitting && <Loader2 className="size-4 animate-spin" />}
                 Entrar
               </Button>
               <Button type="button" variant="ghost" className="w-full" onClick={() => setStep("email")}>

@@ -1,3 +1,4 @@
+import { WifiOff } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -12,8 +13,9 @@ export function ResidentDashboard() {
   if (isLoading) {
     return (
       <div className="grid gap-4 max-w-2xl mx-auto">
-        <Skeleton className="h-32 w-full" />
-        <Skeleton className="h-48 w-full" />
+        <Skeleton className="h-24 w-full rounded-xl" />
+        <Skeleton className="h-56 w-full rounded-xl" />
+        <Skeleton className="h-40 w-full rounded-xl" />
       </div>
     );
   }
@@ -30,14 +32,15 @@ export function ResidentDashboard() {
   return (
     <div className="grid gap-4 max-w-2xl mx-auto">
       {summary.site.centralStatus !== "online" && (
-        <Alert>
+        <Alert className="animate-in fade-in duration-300">
+          <WifiOff />
           <AlertTitle>Central sin conexión</AlertTitle>
           <AlertDescription>El sistema del conjunto está desconectado; las cargas podrían no autorizarse hasta que vuelva en línea.</AlertDescription>
         </Alert>
       )}
       <BalanceCard balanceCents={summary.user.balanceCents} pricePerKwhCents={summary.site.pricePerKwhCents} />
       <ChargeCard summary={summary} />
-      <Card>
+      <Card className="animate-in fade-in slide-in-from-bottom-1 duration-300 delay-150">
         <CardHeader>
           <CardTitle className="text-base">Historial de cargas</CardTitle>
         </CardHeader>
