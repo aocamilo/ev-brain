@@ -11,3 +11,5 @@ export const CHARGING_SESSION_REPOSITORY = Symbol("ChargingSessionRepository");
 export const TELEMETRY_REPOSITORY = Symbol("TelemetryRepository");
 export const CENTRAL_GATEWAY = Symbol("CentralGatewayPort");
 export const CLOCK = Symbol("ClockPort");
+export const PAYMENT_GATEWAY = Symbol("PaymentGatewayPort");
+export const WALLET_TRANSACTION_REPOSITORY = Symbol("WalletTransactionRepository");

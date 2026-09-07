@@ -1,4 +1,4 @@
-# Pagos — WOMPI (diseño para fase posterior)
+# Pagos — WOMPI
 
 ## Flujo de recarga
 
@@ -27,3 +27,7 @@ sequenceDiagram
 ## Fuera de alcance de este documento
 
 Credenciales de integración, ambiente sandbox vs producción, y el detalle de la API de WOMPI se resuelven al implementar el backend, con la documentación oficial de WOMPI como referencia en ese momento.
+
+## Estado de la implementación
+
+Implementado end-to-end (`InitiateTopUpUseCase`, `ConfirmTopUpUseCase`, `WompiPaymentGateway`, `WalletController`, diálogo de recarga en la PWA) — ver el diseño completo en [`docs/superpowers/specs/2026-09-07-wallet-topup-payments-design.md`](./superpowers/specs/2026-09-07-wallet-topup-payments-design.md). Corriendo contra el ambiente Sandbox de Wompi por defecto; pasar a producción es solo cambiar `WOMPI_PUBLIC_KEY`/`WOMPI_INTEGRITY_SECRET`/`WOMPI_EVENTS_SECRET` por las llaves `_prod_` una vez el comercio esté aprobado por Wompi.

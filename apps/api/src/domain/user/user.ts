@@ -8,3 +8,7 @@
 export function debit(balanceCents: number, amountCents: number): number {
   return Math.max(balanceCents - amountCents, 0);
 }
+
+export function credit(balanceCents: number, amountCents: number): number {
+  return balanceCents + amountCents;
+}

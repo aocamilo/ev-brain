@@ -1,7 +1,7 @@
 import "reflect-metadata";
 import { NestFactory } from "@nestjs/core";
 import { ValidationPipe } from "@nestjs/common";
-import { json } from "express";
+import { json, raw } from "express";
 import { AppModule } from "./app.module";
 import { mountAuthHandler } from "./infrastructure/auth/mount-auth-handler";
 
@@ -15,6 +15,10 @@ async function bootstrap() {
   await mountAuthHandler(app);
 
   const express = app.getHttpAdapter().getInstance();
+  // El webhook de Wompi necesita el body crudo para verificar el checksum
+  // (ver WompiPaymentGateway.parseWebhookEvent) -- debe montarse ANTES del
+  // json() global para que esa ruta puntual no pase por el parser de JSON.
+  express.use("/payments/webhooks/wompi", raw({ type: "*/*" }));
   express.use(json());
 
   const webOrigin = process.env.WEB_ORIGIN ?? "http://localhost:5173";

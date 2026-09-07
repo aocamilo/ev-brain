@@ -60,3 +60,12 @@ export interface ChargerPatch {
   status?: string;
   maxCurrentMa?: number;
 }
+
+export interface CheckoutParams {
+  publicKey: string;
+  amountCents: number;
+  currency: string;
+  reference: string;
+  signature: string;
+  redirectUrl: string;
+}
