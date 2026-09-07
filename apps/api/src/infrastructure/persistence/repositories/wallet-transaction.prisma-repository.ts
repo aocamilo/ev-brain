@@ -32,21 +32,25 @@ export class WalletTransactionPrismaRepository implements WalletTransactionRepos
   }
 
   async confirmTopUp(providerReference: string): Promise<ConfirmTopUpResult> {
-    try {
-      return await this.prisma.$transaction(async (tx) => {
-        const transaction = await tx.walletTransaction.findUnique({ where: { providerReference } });
-        if (!transaction) return { ok: false, reason: "not_found" } as const;
-        if (transaction.status !== "pending") return { ok: false, reason: "not_pending" } as const;
-
-        await tx.walletTransaction.update({ where: { id: transaction.id }, data: { status: "confirmed" } });
-        await tx.user.update({ where: { id: transaction.userId }, data: { balanceCents: { increment: transaction.amountCents } } });
-
-        return { ok: true, userId: transaction.userId, amountCents: transaction.amountCents } as const;
+    return await this.prisma.$transaction(async (tx) => {
+      // La condición status: "pending" en el WHERE es la guarda de
+      // atomicidad real: bajo dos entregas concurrentes del webhook solo
+      // una de ellas puede ganar esta actualización (count === 1), sin
+      // ventana de check-then-act entre un findUnique y el update.
+      const claimed = await tx.walletTransaction.updateMany({
+        where: { providerReference, status: "pending" },
+        data: { status: "confirmed" },
       });
-    } catch (err) {
-      if (isUniqueConstraintViolation(err)) return { ok: false, reason: "not_pending" };
-      throw err;
-    }
+      if (claimed.count === 0) {
+        const exists = await tx.walletTransaction.findUnique({ where: { providerReference } });
+        return exists ? ({ ok: false, reason: "not_pending" } as const) : ({ ok: false, reason: "not_found" } as const);
+      }
+
+      const row = await tx.walletTransaction.findUniqueOrThrow({ where: { providerReference } });
+      await tx.user.update({ where: { id: row.userId }, data: { balanceCents: { increment: row.amountCents } } });
+
+      return { ok: true, userId: row.userId, amountCents: row.amountCents } as const;
+    });
   }
 
   async markFailed(providerReference: string): Promise<void> {
