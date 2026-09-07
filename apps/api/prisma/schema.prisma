@@ -185,7 +185,7 @@ model WalletTransaction {
   // idempotencia real ante reintentos del webhook.
   providerReference  String?  @unique
   createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  updatedAt   DateTime @default(now()) @updatedAt
 
   user    User             @relation(fields: [userId], references: [id])
   session ChargingSession? @relation(fields: [sessionId], references: [id])
