@@ -21,6 +21,14 @@ function statusFromWompi(status: string): WebhookTransactionStatus {
   }
 }
 
+function getHeaderCaseInsensitive(headers: Record<string, string>, name: string): string | undefined {
+  const target = name.toLowerCase();
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === target) return value;
+  }
+  return undefined;
+}
+
 function getPath(obj: unknown, path: string): unknown {
   return path.split(".").reduce<unknown>((acc, key) => (acc && typeof acc === "object" ? (acc as Record<string, unknown>)[key] : undefined), obj);
 }
@@ -48,7 +56,7 @@ export class WompiPaymentGateway implements PaymentGatewayPort {
 
   parseWebhookEvent(rawBody: string, headers: Record<string, string>): WebhookResult | null {
     const payload = JSON.parse(rawBody) as WompiWebhookPayload;
-    const receivedChecksum = headers["x-event-checksum"] ?? headers["X-Event-Checksum"];
+    const receivedChecksum = getHeaderCaseInsensitive(headers, "x-event-checksum");
     if (!receivedChecksum) return null;
 
     const concatenatedProperties = payload.signature.properties

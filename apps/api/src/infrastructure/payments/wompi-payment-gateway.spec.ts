@@ -67,5 +67,14 @@ describe("WompiPaymentGateway", () => {
 
       expect(result?.status).toBe("declined");
     });
+
+    it("finds the checksum header regardless of casing", () => {
+      const gateway = new WompiPaymentGateway(CONFIG);
+      const { body, checksum } = buildEvent();
+
+      const result = gateway.parseWebhookEvent(body, { "X-EVENT-CHECKSUM": checksum });
+
+      expect(result).toEqual({ reference: "topup_1", status: "approved", providerTransactionId: "tx-1", amountCents: 500_000 });
+    });
   });
 });
