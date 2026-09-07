@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -6,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useInitiateTopUp } from "@/hooks/use-wallet-topup";
+import { ApiError } from "@/lib/api-client";
 
 declare global {
   interface Window {
@@ -27,6 +29,7 @@ export function TopUpDialog() {
   const [open, setOpen] = useState(false);
   const [amount, setAmount] = useState(String(MIN_AMOUNT_COP));
   const initiateTopUp = useInitiateTopUp();
+  const queryClient = useQueryClient();
 
   async function handleConfirm() {
     const amountCents = Math.round(Number(amount) * 100);
@@ -35,24 +38,29 @@ export function TopUpDialog() {
       return;
     }
 
-    const checkout = await initiateTopUp.mutateAsync(amountCents);
-    setOpen(false);
+    try {
+      const checkout = await initiateTopUp.mutateAsync(amountCents);
+      setOpen(false);
 
-    const widget = new window.WidgetCheckout({
-      currency: checkout.currency,
-      amountInCents: checkout.amountCents,
-      reference: checkout.reference,
-      publicKey: checkout.publicKey,
-      signature: { integrity: checkout.signature },
-      redirectUrl: checkout.redirectUrl,
-    });
-    widget.open((result) => {
-      if (result.transaction.status === "APPROVED") {
-        toast.success("Pago recibido. Tu saldo se actualizará en unos segundos.");
-      } else {
-        toast.error("El pago no se completó.");
-      }
-    });
+      const widget = new window.WidgetCheckout({
+        currency: checkout.currency,
+        amountInCents: checkout.amountCents,
+        reference: checkout.reference,
+        publicKey: checkout.publicKey,
+        signature: { integrity: checkout.signature },
+        redirectUrl: checkout.redirectUrl,
+      });
+      widget.open((result) => {
+        if (result.transaction.status === "APPROVED") {
+          queryClient.invalidateQueries({ queryKey: ["resident-summary"] });
+          toast.success("Pago recibido. Tu saldo se actualizará en unos segundos.");
+        } else {
+          toast.error("El pago no se completó.");
+        }
+      });
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "No se pudo iniciar la recarga.");
+    }
   }
 
   return (
