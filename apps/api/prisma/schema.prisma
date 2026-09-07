@@ -169,12 +169,23 @@ model ChargingSession {
 model WalletTransaction {
   id          String   @id @default(uuid())
   userId      String
-  // Negativo para consumo de sesión, positivo para recargas (futuro/WOMPI).
+  // Negativo para consumo de sesión, positivo para recargas.
   amountCents Int
+  // "charge_session" | "topup"
   type        String
   // Único: segunda red de seguridad anti doble-cobro, además de openKey.
   sessionId   String?  @unique
+  // "pending" | "confirmed" | "failed" -- charge_session nace directo en
+  // "confirmed" vía el default de columna (no requiere backfill de las
+  // filas existentes).
+  status      String   @default("confirmed")
+  // Nombre de la pasarela ("wompi") -- null para charge_session.
+  provider           String?
+  // La reference que le dimos a Wompi al iniciar el checkout. Único: es la
+  // idempotencia real ante reintentos del webhook.
+  providerReference  String?  @unique
   createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
   user    User             @relation(fields: [userId], references: [id])
   session ChargingSession? @relation(fields: [sessionId], references: [id])
