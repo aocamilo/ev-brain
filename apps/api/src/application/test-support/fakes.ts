@@ -24,6 +24,8 @@ import {
   SettleResult,
 } from "../ports/charging-session.repository";
 import { LatestTelemetry, TelemetryReading, TelemetryRepository } from "../ports/telemetry.repository";
+import { CheckoutParams, PaymentGatewayPort, WebhookResult } from "../ports/payment-gateway.port";
+import { ConfirmTopUpResult, WalletTransactionRepository } from "../ports/wallet-transaction.repository";
 
 export class FakeClock implements ClockPort {
   constructor(private current: Date = new Date("2026-01-01T00:00:00.000Z")) {}
@@ -226,5 +228,48 @@ export class FakeTelemetryRepository implements TelemetryRepository {
       .filter((batch) => batch.siteId === siteId && batch.recordedAt.getTime() >= since.getTime())
       .flatMap((batch) => batch.readings.filter((r) => r.chargerId === chargerId))
       .reduce((sum, r) => sum + r.energyWhDelta, 0);
+  }
+}
+
+export class FakePaymentGateway implements PaymentGatewayPort {
+  checkouts: Array<{ reference: string; amountCents: number; redirectUrl: string }> = [];
+  /** El test setea esto antes de llamar parseWebhookEvent para simular la respuesta del adapter real. */
+  nextWebhookResult: WebhookResult | null = null;
+
+  buildCheckout(input: { reference: string; amountCents: number; redirectUrl: string }): CheckoutParams {
+    this.checkouts.push(input);
+    return {
+      publicKey: "pub_test_fake",
+      amountCents: input.amountCents,
+      currency: "COP",
+      reference: input.reference,
+      signature: "fake-signature",
+      redirectUrl: input.redirectUrl,
+    };
+  }
+
+  parseWebhookEvent(_rawBody: string, _headers: Record<string, string>): WebhookResult | null {
+    return this.nextWebhookResult;
+  }
+}
+
+export class FakeWalletTransactionRepository implements WalletTransactionRepository {
+  private pending = new Map<string, { userId: string; amountCents: number; status: "pending" | "confirmed" | "failed" }>();
+
+  async createPendingTopUp(input: { userId: string; amountCents: number; providerReference: string }): Promise<void> {
+    this.pending.set(input.providerReference, { userId: input.userId, amountCents: input.amountCents, status: "pending" });
+  }
+
+  async confirmTopUp(providerReference: string): Promise<ConfirmTopUpResult> {
+    const record = this.pending.get(providerReference);
+    if (!record) return { ok: false, reason: "not_found" };
+    if (record.status !== "pending") return { ok: false, reason: "not_pending" };
+    record.status = "confirmed";
+    return { ok: true, userId: record.userId, amountCents: record.amountCents };
+  }
+
+  async markFailed(providerReference: string): Promise<void> {
+    const record = this.pending.get(providerReference);
+    if (record) record.status = "failed";
   }
 }
