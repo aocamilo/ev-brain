@@ -5,12 +5,13 @@ import { AuthModule } from "../auth/auth.module";
 import { MeChargerController } from "./me-charger.controller";
 import { AdminController } from "./admin.controller";
 import { AuthConfigController } from "./auth-config.controller";
+import { WalletController } from "./wallet.controller";
 import { SessionGuard } from "./auth/session.guard";
 import { SiteAdminGuard } from "./auth/site-admin.guard";
 
 @Module({
   imports: [ApplicationModule, PersistenceModule, AuthModule],
-  controllers: [MeChargerController, AdminController, AuthConfigController],
+  controllers: [MeChargerController, AdminController, AuthConfigController, WalletController],
   providers: [SessionGuard, SiteAdminGuard],
 })
 export class HttpModule {}
