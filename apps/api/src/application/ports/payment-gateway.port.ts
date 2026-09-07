@@ -14,7 +14,7 @@ export interface CheckoutParams {
   redirectUrl: string;
 }
 
-export type WebhookTransactionStatus = "approved" | "declined" | "voided" | "error";
+export type WebhookTransactionStatus = "approved" | "declined" | "voided" | "pending" | "error";
 
 export interface WebhookResult {
   reference: string;
