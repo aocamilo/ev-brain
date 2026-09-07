@@ -76,5 +76,38 @@ describe("WompiPaymentGateway", () => {
 
       expect(result).toEqual({ reference: "topup_1", status: "approved", providerTransactionId: "tx-1", amountCents: 500_000 });
     });
+
+    it("maps PENDING to the pending status", () => {
+      const gateway = new WompiPaymentGateway(CONFIG);
+      const { body, checksum } = buildEvent({ status: "PENDING" });
+
+      const result = gateway.parseWebhookEvent(body, { "x-event-checksum": checksum });
+
+      expect(result?.status).toBe("pending");
+    });
+
+    it("returns null when the body is not valid JSON", () => {
+      const gateway = new WompiPaymentGateway(CONFIG);
+
+      const result = gateway.parseWebhookEvent("not json", { "x-event-checksum": "whatever" });
+
+      expect(result).toBeNull();
+    });
+
+    it("returns null when the body is empty", () => {
+      const gateway = new WompiPaymentGateway(CONFIG);
+
+      const result = gateway.parseWebhookEvent("", { "x-event-checksum": "whatever" });
+
+      expect(result).toBeNull();
+    });
+
+    it("returns null when the payload is missing the expected shape", () => {
+      const gateway = new WompiPaymentGateway(CONFIG);
+
+      const result = gateway.parseWebhookEvent(JSON.stringify({ foo: "bar" }), { "x-event-checksum": "whatever" });
+
+      expect(result).toBeNull();
+    });
   });
 });

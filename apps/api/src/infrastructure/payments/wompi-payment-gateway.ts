@@ -16,6 +16,8 @@ function statusFromWompi(status: string): WebhookTransactionStatus {
       return "declined";
     case "VOIDED":
       return "voided";
+    case "PENDING":
+      return "pending";
     default:
       return "error";
   }
@@ -55,7 +57,16 @@ export class WompiPaymentGateway implements PaymentGatewayPort {
   }
 
   parseWebhookEvent(rawBody: string, headers: Record<string, string>): WebhookResult | null {
-    const payload = JSON.parse(rawBody) as WompiWebhookPayload;
+    let payload: WompiWebhookPayload;
+    try {
+      payload = JSON.parse(rawBody) as WompiWebhookPayload;
+    } catch {
+      return null;
+    }
+    if (!payload?.signature?.properties || !Array.isArray(payload.signature.properties) || !payload?.data?.transaction) {
+      return null;
+    }
+
     const receivedChecksum = getHeaderCaseInsensitive(headers, "x-event-checksum");
     if (!receivedChecksum) return null;
 
