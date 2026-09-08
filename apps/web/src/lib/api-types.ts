@@ -54,11 +54,25 @@ export interface ChargerRecord {
   userId: string | null;
   maxCurrentMa: number;
   status: string;
+  totalEnergyWh: number;
 }
 
 export interface ChargerPatch {
   status?: string;
   maxCurrentMa?: number;
+  userId?: string;
+}
+
+export interface CreateChargerInput {
+  chargerId: number;
+  maxCurrentMa: number;
+  userId?: string;
+}
+
+export interface ResidentOption {
+  id: string;
+  email: string;
+  name: string;
 }
 
 export interface CheckoutParams {

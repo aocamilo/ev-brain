@@ -6,7 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAdminChargers, useStopCharger, useUpdateCharger } from "@/hooks/use-admin-chargers";
 import { ApiError } from "@/lib/api-client";
-import { formatCurrentMa } from "@/lib/format";
+import { formatCurrentMa, formatEnergyWh } from "@/lib/format";
 
 export function ChargersTable() {
   const { data: chargers, isLoading } = useAdminChargers();
@@ -49,6 +49,7 @@ export function ChargersTable() {
             <TableHead>Cargador</TableHead>
             <TableHead>Residente</TableHead>
             <TableHead>Corriente máx.</TableHead>
+            <TableHead>Consumo total</TableHead>
             <TableHead>Estado</TableHead>
             <TableHead className="text-right">Acciones</TableHead>
           </TableRow>
@@ -68,6 +69,7 @@ export function ChargersTable() {
                 )}
               </TableCell>
               <TableCell>{formatCurrentMa(charger.maxCurrentMa)}</TableCell>
+              <TableCell className="text-muted-foreground">{formatEnergyWh(charger.totalEnergyWh)}</TableCell>
               <TableCell>
                 <Badge variant={charger.status === "enabled" ? "default" : "secondary"} className="gap-1.5">
                   <span className={`size-1.5 rounded-full ${charger.status === "enabled" ? "bg-primary-foreground" : "bg-muted-foreground"}`} />

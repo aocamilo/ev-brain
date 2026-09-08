@@ -1,4 +1,4 @@
-import { IsIn, IsInt, IsOptional, IsPositive } from "class-validator";
+import { IsIn, IsInt, IsOptional, IsPositive, IsUUID } from "class-validator";
 
 export class UpdateChargerDto {
   @IsOptional()
@@ -9,4 +9,8 @@ export class UpdateChargerDto {
   @IsInt()
   @IsPositive()
   maxCurrentMa?: number;
+
+  @IsOptional()
+  @IsUUID()
+  userId?: string;
 }

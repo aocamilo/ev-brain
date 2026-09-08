@@ -8,6 +8,7 @@ import { useAdminSite } from "@/hooks/use-admin-site";
 import { useAdminChargers } from "@/hooks/use-admin-chargers";
 import { formatCurrentMa } from "@/lib/format";
 import { ChargersTable } from "./chargers-table";
+import { CreateChargerDialog } from "./create-charger-dialog";
 import { SiteConfigForm } from "./site-config-form";
 
 export function AdminDashboard() {
@@ -61,8 +62,9 @@ export function AdminDashboard() {
       )}
 
       <Card className="animate-in fade-in slide-in-from-bottom-1 duration-300 delay-75">
-        <CardHeader>
+        <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle className="text-base">Cargadores</CardTitle>
+          <CreateChargerDialog />
         </CardHeader>
         <CardContent>
           <ChargersTable />

@@ -13,7 +13,7 @@ import {
 } from "../ports/central-gateway.port";
 import { SiteConfigPatch, SiteRecord, SiteRepository } from "../ports/site.repository";
 import { UserRecord, UserRepository } from "../ports/user.repository";
-import { ChargerPatch, ChargerRecord, ChargerRepository } from "../ports/charger.repository";
+import { ChargerPatch, ChargerRecord, ChargerRepository, CreateChargerInput, CreateChargerResult } from "../ports/charger.repository";
 import {
   ChargingSessionRecord,
   ChargingSessionRepository,
@@ -102,6 +102,10 @@ export class FakeUserRepository implements UserRepository {
   async findById(userId: string): Promise<UserRecord | null> {
     return this.users.get(userId) ?? null;
   }
+
+  async findAllBySite(siteId: string): Promise<UserRecord[]> {
+    return [...this.users.values()].filter((u) => u.siteId === siteId);
+  }
 }
 
 export class FakeChargerRepository implements ChargerRepository {
@@ -129,6 +133,21 @@ export class FakeChargerRepository implements ChargerRepository {
     const updated = { ...this.chargers[index], ...patch };
     this.chargers[index] = updated;
     return updated;
+  }
+
+  async create(input: CreateChargerInput): Promise<CreateChargerResult> {
+    const exists = this.chargers.some((c) => c.siteId === input.siteId && c.chargerId === input.chargerId);
+    if (exists) return { ok: false, reason: "already_exists" };
+    const charger: ChargerRecord = {
+      id: `charger-${this.chargers.length + 1}`,
+      siteId: input.siteId,
+      chargerId: input.chargerId,
+      userId: input.userId ?? null,
+      maxCurrentMa: input.maxCurrentMa,
+      status: "enabled",
+    };
+    this.chargers.push(charger);
+    return { ok: true, charger };
   }
 }
 
@@ -199,6 +218,15 @@ export class FakeChargingSessionRepository implements ChargingSessionRepository 
     this.closedByUser.set(session.userId, existing);
 
     return { ok: true, sessionId: session.id };
+  }
+
+  async sumEnergyByChargerForSite(siteId: string): Promise<Record<number, number>> {
+    const totals: Record<number, number> = {};
+    for (const settled of this.settledSessions) {
+      if (settled.siteId !== siteId) continue;
+      totals[settled.chargerId] = (totals[settled.chargerId] ?? 0) + settled.totalEnergyWh;
+    }
+    return totals;
   }
 }
 

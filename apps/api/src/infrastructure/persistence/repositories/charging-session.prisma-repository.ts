@@ -138,6 +138,20 @@ export class ChargingSessionPrismaRepository implements ChargingSessionRepositor
       throw err;
     }
   }
+
+  async sumEnergyByChargerForSite(siteId: string): Promise<Record<number, number>> {
+    const groups = await this.prisma.chargingSession.groupBy({
+      by: ["chargerId"],
+      where: { siteId, endedAt: { not: null } },
+      _sum: { totalEnergyWh: true },
+    });
+
+    const totals: Record<number, number> = {};
+    for (const group of groups) {
+      totals[group.chargerId] = group._sum.totalEnergyWh ?? 0;
+    }
+    return totals;
+  }
 }
 
 function toRecord(session: {

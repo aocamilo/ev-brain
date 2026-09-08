@@ -1,10 +1,14 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
-import { ChargerPatch, ChargerRecord, ChargerRepository } from "../../../application/ports/charger.repository";
+import { ChargerPatch, ChargerRecord, ChargerRepository, CreateChargerInput, CreateChargerResult } from "../../../application/ports/charger.repository";
 import { PrismaService } from "../prisma.service";
 
 function isRecordNotFound(err: unknown): boolean {
   return err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2025";
+}
+
+function isUniqueConstraintViolation(err: unknown): boolean {
+  return err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002";
 }
 
 @Injectable()
@@ -28,6 +32,18 @@ export class ChargerPrismaRepository implements ChargerRepository {
       return await this.prisma.charger.update({ where: { siteId_chargerId: { siteId, chargerId } }, data: patch });
     } catch (err) {
       if (isRecordNotFound(err)) return null;
+      throw err;
+    }
+  }
+
+  async create(input: CreateChargerInput): Promise<CreateChargerResult> {
+    try {
+      const charger = await this.prisma.charger.create({
+        data: { siteId: input.siteId, chargerId: input.chargerId, maxCurrentMa: input.maxCurrentMa, userId: input.userId ?? null },
+      });
+      return { ok: true, charger };
+    } catch (err) {
+      if (isUniqueConstraintViolation(err)) return { ok: false, reason: "already_exists" };
       throw err;
     }
   }

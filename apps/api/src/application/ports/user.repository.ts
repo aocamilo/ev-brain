@@ -9,4 +9,5 @@ export interface UserRecord {
 
 export interface UserRepository {
   findById(userId: string): Promise<UserRecord | null>;
+  findAllBySite(siteId: string): Promise<UserRecord[]>;
 }

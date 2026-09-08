@@ -25,6 +25,8 @@ import { UpdateSiteConfigUseCase } from "./use-cases/update-site-config.use-case
 import { UpdateChargerUseCase } from "./use-cases/update-charger.use-case";
 import { InitiateTopUpUseCase } from "./use-cases/initiate-top-up.use-case";
 import { ConfirmTopUpUseCase } from "./use-cases/confirm-top-up.use-case";
+import { CreateChargerUseCase } from "./use-cases/create-charger.use-case";
+import { ListChargersUseCase } from "./use-cases/list-chargers.use-case";
 
 /**
  * Los casos de uso son clases TS puras, sin @Injectable() ni decoradores de
@@ -104,6 +106,16 @@ import { ConfirmTopUpUseCase } from "./use-cases/confirm-top-up.use-case";
       useFactory: (gateway, walletRepo) => new ConfirmTopUpUseCase(gateway, walletRepo),
       inject: [PAYMENT_GATEWAY, WALLET_TRANSACTION_REPOSITORY],
     },
+    {
+      provide: CreateChargerUseCase,
+      useFactory: (chargerRepo) => new CreateChargerUseCase(chargerRepo),
+      inject: [CHARGER_REPOSITORY],
+    },
+    {
+      provide: ListChargersUseCase,
+      useFactory: (chargerRepo, sessionRepo) => new ListChargersUseCase(chargerRepo, sessionRepo),
+      inject: [CHARGER_REPOSITORY, CHARGING_SESSION_REPOSITORY],
+    },
   ],
   exports: [
     AuthorizeChargeUseCase,
@@ -118,6 +130,8 @@ import { ConfirmTopUpUseCase } from "./use-cases/confirm-top-up.use-case";
     UpdateChargerUseCase,
     InitiateTopUpUseCase,
     ConfirmTopUpUseCase,
+    CreateChargerUseCase,
+    ListChargersUseCase,
   ],
 })
 export class ApplicationModule {}

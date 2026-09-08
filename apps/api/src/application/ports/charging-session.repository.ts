@@ -64,4 +64,6 @@ export interface ChargingSessionRepository {
   settleAndClose(input: SettleInput): Promise<SettleResult>;
   findOpenByUser(userId: string): Promise<ChargingSessionRecord | null>;
   listByUser(userId: string, limit: number, offset: number): Promise<{ items: ClosedSessionRecord[]; total: number }>;
+  /** chargerId (el u16 de ESP-NOW) -> suma de totalEnergyWh de sus sesiones cerradas en el sitio. */
+  sumEnergyByChargerForSite(siteId: string): Promise<Record<number, number>>;
 }

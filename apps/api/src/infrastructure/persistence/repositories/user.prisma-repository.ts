@@ -9,4 +9,8 @@ export class UserPrismaRepository implements UserRepository {
   async findById(userId: string): Promise<UserRecord | null> {
     return this.prisma.user.findUnique({ where: { id: userId } });
   }
+
+  async findAllBySite(siteId: string): Promise<UserRecord[]> {
+    return this.prisma.user.findMany({ where: { siteId }, orderBy: { name: "asc" } });
+  }
 }
