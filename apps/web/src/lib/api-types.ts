@@ -75,6 +75,12 @@ export interface ResidentOption {
   name: string;
 }
 
+export interface MqttLogEntry {
+  topic: string;
+  payload: string;
+  receivedAt: string;
+}
+
 export interface CheckoutParams {
   publicKey: string;
   amountCents: number;

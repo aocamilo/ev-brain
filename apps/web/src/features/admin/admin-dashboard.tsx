@@ -9,6 +9,7 @@ import { useAdminChargers } from "@/hooks/use-admin-chargers";
 import { formatCurrentMa } from "@/lib/format";
 import { ChargersTable } from "./chargers-table";
 import { CreateChargerDialog } from "./create-charger-dialog";
+import { MqttActivityFeed } from "./mqtt-activity-feed";
 import { SiteConfigForm } from "./site-config-form";
 
 export function AdminDashboard() {
@@ -72,6 +73,8 @@ export function AdminDashboard() {
       </Card>
 
       <SiteConfigForm />
+
+      <MqttActivityFeed />
     </div>
   );
 }

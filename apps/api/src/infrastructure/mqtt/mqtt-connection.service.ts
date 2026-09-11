@@ -18,7 +18,7 @@ export class MqttConnectionService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(MqttConnectionService.name);
   private client!: MqttClient;
   private readonly subscriptions: Array<{ topic: string; qos: 0 | 1 }> = [];
-  private listener: MessageListener | null = null;
+  private readonly listeners: MessageListener[] = [];
 
   constructor(private readonly config: ConfigService) {}
 
@@ -38,7 +38,7 @@ export class MqttConnectionService implements OnModuleInit, OnModuleDestroy {
     });
 
     this.client.on("message", (topic, payload) => {
-      this.listener?.(topic, payload);
+      for (const listener of this.listeners) listener(topic, payload);
     });
 
     this.client.on("error", (err) => this.logger.error(`error mqtt: ${err.message}`));
@@ -57,7 +57,7 @@ export class MqttConnectionService implements OnModuleInit, OnModuleDestroy {
   }
 
   onMessage(listener: MessageListener) {
-    this.listener = listener;
+    this.listeners.push(listener);
   }
 
   publish(topic: string, payload: string | Buffer, opts: { qos?: 0 | 1; retain?: boolean } = {}) {

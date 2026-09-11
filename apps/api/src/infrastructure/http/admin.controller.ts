@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Inject, NotFoundException, Param, ParseIntPipe, Patch, Post, UseGuards } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, HttpCode, Inject, NotFoundException, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from "@nestjs/common";
 import { SITE_REPOSITORY, USER_REPOSITORY } from "../../application/tokens";
 import { SiteRepository } from "../../application/ports/site.repository";
 import { UserRepository } from "../../application/ports/user.repository";
@@ -7,12 +7,16 @@ import { UpdateChargerUseCase } from "../../application/use-cases/update-charger
 import { CreateChargerUseCase } from "../../application/use-cases/create-charger.use-case";
 import { ListChargersUseCase } from "../../application/use-cases/list-chargers.use-case";
 import { StopChargeUseCase } from "../../application/use-cases/stop-charge.use-case";
+import { MqttActivityLogService } from "../mqtt/mqtt-activity-log.service";
 import { SessionGuard } from "./auth/session.guard";
 import { SiteAdminGuard } from "./auth/site-admin.guard";
 import { AuthenticatedUser, CurrentUser } from "./auth/current-user.decorator";
 import { UpdateSiteConfigDto } from "./dto/update-site-config.dto";
 import { UpdateChargerDto } from "./dto/update-charger.dto";
 import { CreateChargerDto } from "./dto/create-charger.dto";
+
+const DEFAULT_MQTT_LOG_LIMIT = 100;
+const MAX_MQTT_LOG_LIMIT = 200;
 
 @Controller("admin")
 @UseGuards(SessionGuard, SiteAdminGuard)
@@ -25,6 +29,7 @@ export class AdminController {
     private readonly createCharger: CreateChargerUseCase,
     private readonly listChargers: ListChargersUseCase,
     private readonly stopCharge: StopChargeUseCase,
+    private readonly mqttActivityLog: MqttActivityLogService,
   ) {}
 
   @Get("site")
@@ -80,4 +85,18 @@ export class AdminController {
     if (!result.ok) throw new NotFoundException(result.reason);
     return result.charger;
   }
+
+  @Get("mqtt-log")
+  async getMqttLog(@CurrentUser() user: AuthenticatedUser, @Query("limit") limitParam?: string) {
+    const site = await this.siteRepo.findById(user.siteId);
+    if (!site) throw new NotFoundException("sitio no encontrado");
+
+    const limit = clamp(Number.parseInt(limitParam ?? "", 10), 1, MAX_MQTT_LOG_LIMIT, DEFAULT_MQTT_LOG_LIMIT);
+    return this.mqttActivityLog.getRecent(site.mqttSiteId, limit);
+  }
+}
+
+function clamp(value: number, min: number, max: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(Math.max(value, min), max);
 }
