@@ -1,0 +1,1122 @@
+// =========================================================================
+// CARGADOR EVSE HÍBRIDO ESP32-S3 - PINTU EV (REVISADO Y SINCRONIZADO)
+// MODO DUAL POR HARDWARE EN GPIO 9:
+//   - GPIO 9 = 0V (GND)   -> MODO WALLBOX AUTÓNOMO (WEB COMPLETA + LÍMITES)
+//   - GPIO 9 = AL AIRE    -> MODO ESCLAVO LAN UDP (CONTROLADO POR MAESTRO)
+// SALIDA PWM DIRECTA (NO INVERTIDA - SIN ETAPA INVERSORA TL071)
+// INCLUYE MEDICIÓN REAL PZEM-004T v3.0 CON FACTOR DE POTENCIA (cos phi)
+// =========================================================================
+
+#include <Arduino.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <Update.h>
+#include <PZEM004Tv30.h>
+#include <Preferences.h>
+#include <WiFiUdp.h>
+#include <Adafruit_NeoPixel.h>
+
+// --- CONFIGURACIÓN MAESTRO / ESCLAVO ---
+#define ID_CARGADOR 2  // Cambiar a 1, 2, 3 o 4 según cada estación
+
+const unsigned int PUERTO_UDP_TELEMETRIA = 8888; // Puerto hacia el Maestro
+const unsigned int PUERTO_UDP_COMANDOS   = 8889; // Puerto de órdenes desde el Maestro
+WiFiUDP udpRecepcion;
+WiFiUDP udpEnvio;
+
+// --- CONFIGURACIÓN WI-FI ---
+const char* AP_SSID_AUTONOMO = "CARGADOR-EV-32A";
+const char* AP_SSID_ESCLAVO  = "CARGADOR-EV-ESCLAVO-2";
+String apPasswordDefecto     = "pintuev123";
+String apPasswordActual;
+
+String homeSsidActual = "";
+String homePassActual = "";
+
+WebServer server(80);
+
+// --- PINES HARDWARE ESP32-S3 ---
+const int PIN_PWM           = 4;  // Salida PWM Control Pilot (Etapa directa / no inversora)
+const int PIN_RELE          = 5;  // Salida Contactor/Relé (Active LOW: LOW=Cerrado)
+const int PIN_PZEM_RX       = 13; // Conectar a TX del PZEM-004T
+const int PIN_PZEM_TX       = 14; // Conectar a RX del PZEM-004T
+const int PIN_ADC_CP        = 8;  // Entrada Analógica ADC1_CH7 para Control Pilot
+const int PIN_SELECTOR_MODO = 9;  // 0V (GND) = Wallbox Autónomo | Al aire = Esclavo UDP
+const int PIN_LED_RGB       = 48; // LED RGB WS2812 integrado
+
+Adafruit_NeoPixel rgbLed(1, PIN_LED_RGB, NEO_GRB + NEO_KHZ800);
+PZEM004Tv30* pzem;
+
+// --- PARÁMETROS PWM J1772 / IEC 61851-1 ---
+const int PWM_FREQ  = 1000;
+const int PWM_RES   = 10;   // Resolución 10 bits (0-1023)
+const int CANAL_PWM = 0;
+
+// --- VARIABLES DE OPERACIÓN ---
+bool modoAutonomo         = false; // true = Wallbox (Pin 9 a 0V), false = Esclavo (Pin 9 al aire)
+int corrienteSeleccionada = 32;    // Corriente nominal por defecto (A)
+bool cargaActiva          = false; // Se define según modo en setup()
+bool fallaSobrecorriente  = false;
+float limiteKwh           = 0.0f;
+float limiteHoras         = 0.0f;
+
+// --- ESTRUCTURAS DE COMUNICACIÓN UDP (IDÉNTICAS A MAESTROS31) ---
+typedef struct __attribute__((packed)) {
+  uint8_t idCargadorTarget;
+  bool autorizarCarga;
+  uint8_t porcentajePWM; // Recibe porcentaje PWM (10% a 85%) desde el Maestro
+} ComandoMaestro;
+
+typedef struct __attribute__((packed)) {
+  uint8_t idCargador;
+  uint8_t estadoEvse;
+  float vPiloto;
+  float vRed;
+  float corriente;
+  float potencia;
+  float factorPotencia;
+  double energiaTotalKwh;
+  double energiaSesionKwh;
+  uint32_t tiempoSesionSeg;
+  bool pzemOk;
+  bool sesionActiva;
+} DatosCargador;
+
+ComandoMaestro comandoRecibido;
+DatosCargador misDatos;
+
+// --- MÁQUINA DE ESTADOS FSM J1772 / IEC 61851-1 ---
+enum EstadoEVSE {
+  ESTADO_A  = 0, // Standby (+12V DC) -> Relé ABIERTO
+  ESTADO_B1 = 1, // Conectado detectado (+9V DC Handshake inicial) -> Relé ABIERTO
+  ESTADO_B2 = 2, // Conectado listo (+9V PWM 1kHz activo) -> Relé ABIERTO
+  ESTADO_C  = 3  // Cargando (+6V PWM 1kHz + Relé CERRADO)
+};
+
+EstadoEVSE estadoActualEVSE   = ESTADO_A;
+EstadoEVSE estadoAnteriorEVSE = ESTADO_A;
+EstadoEVSE candidatoEstado    = ESTADO_A;
+
+float voltajeCPMedido = 12.0f;
+
+// Temporizadores rápidos no bloqueantes (cumplimiento IEC 61851-1 / Tesla)
+unsigned long tCambioCandidato = 0;
+unsigned long tEntradaEstado   = 0;
+const unsigned long TIEMPO_DEBOUNCE_MS     = 30;  // Respuesta rápida < 40 ms ante desconexión
+const unsigned long TIEMPO_HANDSHAKE_B1_MS = 100; // Pulso inicial +9V DC antes de PWM
+const unsigned long TIEMPO_DELAY_RELE_C_MS = 100; // Estabilización antes de cerrar contactor
+
+// --- VARIABLES DE MEDICIÓN ELÉCTRICA (PZEM-004T v3.0) ---
+float voltajeMedido   = 0.0f;
+float corrienteMedida = 0.0f;
+float potenciaActiva  = 0.0f;
+float factorPotencia  = 0.0f;
+
+double energiaAcumuladaGlobal  = 0.0;
+double energiaSesionActual     = 0.0;
+double ultimaLecturaPzem       = -1.0;
+double pzemEnergiaInicioSesion = -1.0;
+bool pzemEstadoOk              = false;
+bool sesionGuardadaHistorial   = false;
+
+// Control de lectura escalonada del PZEM (evita bloquear el loop)
+uint8_t pasoLecturaPzem        = 0;
+unsigned long ultimoPasoPzemMs = 0;
+float pzemV_buf = NAN, pzemI_buf = NAN, pzemP_buf = NAN, pzemE_buf = NAN, pzemPF_buf = NAN;
+
+unsigned long ultimoCalculoEstimacion = 0;
+unsigned long tiempoInicioSesion      = 0;
+uint32_t duracionSesionSeg            = 0;
+
+Preferences pref;
+unsigned long ultimoEnvioUdp        = 0;
+unsigned long ultimoComandoMaestro  = 0;
+unsigned long ultimoGuardadoFlash   = 0;
+unsigned long ultimoImpresionSerial = 0;
+unsigned long ultimoChequeoModoMs   = 0;
+
+// Historial de últimas 10 sesiones (kWh)
+float ultimasSesiones[10] = {0.0f};
+
+// =========================================================================
+// FUNCIONES DE CONTROL DE HARDWARE
+// =========================================================================
+
+void actualizarLedEstado() {
+  if (fallaSobrecorriente) {
+    rgbLed.setPixelColor(0, rgbLed.Color(255, 0, 0));     // Rojo: Falla sobrecorriente
+  } else if (estadoActualEVSE == ESTADO_C && cargaActiva) {
+    rgbLed.setPixelColor(0, rgbLed.Color(0, 255, 0));     // Verde: Cargando
+  } else if (estadoActualEVSE == ESTADO_B1 || estadoActualEVSE == ESTADO_B2) {
+    rgbLed.setPixelColor(0, rgbLed.Color(255, 165, 0));   // Naranja: Vehículo conectado
+  } else {
+    if (modoAutonomo) {
+      rgbLed.setPixelColor(0, rgbLed.Color(0, 0, 255));   // Azul: Standby Autónomo
+    } else {
+      rgbLed.setPixelColor(0, rgbLed.Color(0, 180, 255)); // Cian: Standby Esclavo LAN
+    }
+  }
+  rgbLed.show();
+}
+
+int obtenerDutyCyclePWM(int amperios) {
+  if (amperios < 6) amperios = 6;
+  if (amperios > 51) amperios = 51;
+  float porcentaje = amperios / 0.6f; // Fórmula estándar SAE J1772 / IEC 61851-1
+  int duty = (int)round((porcentaje / 100.0f) * 1023.0f);
+  return constrain(duty, 0, 1023);
+}
+
+// CONTROL PWM DIRECTO (NO INVERTIDO):
+// - 1023 (100% HIGH / 3.3V) -> +12V DC continuo en piloto (Estado A / Reposo)
+// - 0..1022                  -> Ciclo útil positivo directo para PWM 1 kHz
+void escribirPWM(int ciclo) {
+  ciclo = constrain(ciclo, 0, 1023);
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcWrite(PIN_PWM, ciclo);
+#else
+  ledcWrite(CANAL_PWM, ciclo);
+#endif
+}
+
+void guardarSesionEnHistorial(float energia) {
+  if (energia < 0.01f || sesionGuardadaHistorial) return;
+  sesionGuardadaHistorial = true;
+
+  for (int i = 0; i < 9; i++) {
+    ultimasSesiones[i] = ultimasSesiones[i + 1];
+  }
+  ultimasSesiones[9] = energia;
+
+  pref.begin("evse_data", false);
+  pref.putBytes("historial", ultimasSesiones, sizeof(ultimasSesiones));
+  pref.end();
+
+  Serial.printf("[HISTORIAL] Sesión de %.2f kWh guardada.\n", energia);
+}
+
+// =========================================================================
+// LECTURA DE CONTROL PILOT (CP) Y MÁQUINA DE ESTADOS J1772
+// =========================================================================
+
+void procesarEstadoCP() {
+  if (!cargaActiva) {
+    estadoActualEVSE = ESTADO_A;
+    candidatoEstado  = ESTADO_A;
+    voltajeCPMedido  = 12.0f;
+    return;
+  }
+
+  // Muestreo de pico positivo en 2500 us (2.5 ciclos completos de 1 kHz)
+  long maxMv = 0;
+  unsigned long startMuestreo = micros();
+  while (micros() - startMuestreo < 2500) {
+    long currentMv = analogReadMilliVolts(PIN_ADC_CP);
+    if (currentMv > maxMv) {
+      maxMv = currentMv;
+    }
+  }
+
+  float vAdc = maxMv / 1000.0f;
+  float vInstantaneo = (vAdc * 5.545f) + 0.7f;
+  voltajeCPMedido = (voltajeCPMedido * 0.60f) + (vInstantaneo * 0.40f);
+
+  // Clasificación con histéresis para evitar rebotes entre estados
+  EstadoEVSE nuevoCandidato = estadoActualEVSE;
+
+  if (estadoActualEVSE == ESTADO_A) {
+    if (voltajeCPMedido < 10.2f && voltajeCPMedido >= 7.4f) {
+      nuevoCandidato = ESTADO_B1;
+    } else if (voltajeCPMedido < 7.4f && voltajeCPMedido >= 4.3f) {
+      nuevoCandidato = ESTADO_C;
+    } else {
+      nuevoCandidato = ESTADO_A;
+    }
+  } else if (estadoActualEVSE == ESTADO_B1 || estadoActualEVSE == ESTADO_B2) {
+    if (voltajeCPMedido < 7.2f && voltajeCPMedido >= 4.3f) {
+      nuevoCandidato = ESTADO_C;
+    } else if (voltajeCPMedido >= 10.5f) {
+      nuevoCandidato = ESTADO_A;
+    } else {
+      nuevoCandidato = ESTADO_B1;
+    }
+  } else if (estadoActualEVSE == ESTADO_C) {
+    if (voltajeCPMedido >= 7.8f && voltajeCPMedido < 10.5f) {
+      nuevoCandidato = ESTADO_B1;
+    } else if (voltajeCPMedido >= 10.5f) {
+      nuevoCandidato = ESTADO_A;
+    } else {
+      nuevoCandidato = ESTADO_C;
+    }
+  }
+
+  // Debounce rápido (30 ms)
+  if (nuevoCandidato != candidatoEstado) {
+    candidatoEstado = nuevoCandidato;
+    tCambioCandidato = millis();
+  } else if ((millis() - tCambioCandidato) >= TIEMPO_DEBOUNCE_MS) {
+    if (estadoActualEVSE != candidatoEstado) {
+      if (candidatoEstado == ESTADO_B1 && estadoActualEVSE != ESTADO_B2) {
+        estadoActualEVSE = ESTADO_B1;
+        tEntradaEstado = millis();
+      } else if (candidatoEstado == ESTADO_C) {
+        estadoActualEVSE = ESTADO_C;
+        tEntradaEstado = millis();
+      } else if (candidatoEstado == ESTADO_A) {
+        estadoActualEVSE = ESTADO_A;
+        tEntradaEstado = millis();
+      }
+    }
+  }
+}
+
+// =========================================================================
+// MEDICIONES ELÉCTRICAS PZEM-004T v3.0 (NO BLOQUEANTE + FACTOR DE POTENCIA)
+// =========================================================================
+
+void actualizarMedicionesElectricas() {
+  // Lee un parámetro cada 100 ms (ciclo completo de 5 variables cada 500 ms)
+  if (millis() - ultimoPasoPzemMs < 100) return;
+  ultimoPasoPzemMs = millis();
+
+  switch (pasoLecturaPzem) {
+    case 0: pzemV_buf  = pzem->voltage(); break;
+    case 1: pzemI_buf  = pzem->current(); break;
+    case 2: pzemP_buf  = pzem->power();   break;
+    case 3: pzemE_buf  = pzem->energy();  break;
+    case 4: pzemPF_buf = pzem->pf();      break;
+  }
+
+  pasoLecturaPzem++;
+  if (pasoLecturaPzem < 5) return;
+  pasoLecturaPzem = 0;
+
+  // Procesar ciclo completo del PZEM-004T
+  bool lecturaPrincipalOk = !isnan(pzemV_buf) && !isnan(pzemI_buf) && !isnan(pzemP_buf);
+
+  if (lecturaPrincipalOk) {
+    pzemEstadoOk    = true;
+    voltajeMedido   = pzemV_buf;
+    corrienteMedida = pzemI_buf;
+    potenciaActiva  = pzemP_buf;
+    factorPotencia  = (!isnan(pzemPF_buf) && pzemPF_buf >= 0.0f && pzemPF_buf <= 1.0f) ? pzemPF_buf : 0.0f;
+
+    if (!isnan(pzemE_buf) && pzemE_buf >= 0.0f) {
+      double lecturaPzemActual = (double)pzemE_buf;
+      if (ultimaLecturaPzem < 0.0) ultimaLecturaPzem = lecturaPzemActual;
+
+      if (lecturaPzemActual >= ultimaLecturaPzem) {
+        double delta = lecturaPzemActual - ultimaLecturaPzem;
+        if (delta > 0.0 && delta < 5.0) {
+          energiaAcumuladaGlobal += delta;
+        }
+        ultimaLecturaPzem = lecturaPzemActual;
+      } else {
+        ultimaLecturaPzem = lecturaPzemActual;
+      }
+
+      if (cargaActiva && estadoActualEVSE == ESTADO_C) {
+        if (pzemEnergiaInicioSesion < 0.0) pzemEnergiaInicioSesion = lecturaPzemActual;
+        if (lecturaPzemActual >= pzemEnergiaInicioSesion) {
+          energiaSesionActual = lecturaPzemActual - pzemEnergiaInicioSesion;
+        }
+      }
+      ultimoCalculoEstimacion = millis();
+    } else {
+      // Fallback de energía por integración si el registro energy() falló puntualmente
+      if (cargaActiva && estadoActualEVSE == ESTADO_C) {
+        unsigned long ahora = millis();
+        if (ultimoCalculoEstimacion > 0) {
+          double horas = (ahora - ultimoCalculoEstimacion) / 3600000.0;
+          double deltaKwh = (potenciaActiva / 1000.0) * horas;
+          energiaSesionActual    += deltaKwh;
+          energiaAcumuladaGlobal += deltaKwh;
+        }
+        ultimoCalculoEstimacion = ahora;
+      }
+    }
+  } else {
+    // Respaldo estimado si el PZEM-004T está desconectado
+    pzemEstadoOk = false;
+
+    if (cargaActiva && estadoActualEVSE == ESTADO_C) {
+      voltajeMedido   = 220.0f;
+      corrienteMedida = (float)corrienteSeleccionada;
+      potenciaActiva  = voltajeMedido * corrienteMedida;
+      factorPotencia  = 0.98f;
+
+      unsigned long ahora = millis();
+      if (ultimoCalculoEstimacion > 0) {
+        double horas = (ahora - ultimoCalculoEstimacion) / 3600000.0;
+        double deltaKwh = (potenciaActiva / 1000.0) * horas;
+        energiaSesionActual    += deltaKwh;
+        energiaAcumuladaGlobal += deltaKwh;
+      }
+      ultimoCalculoEstimacion = ahora;
+    } else {
+      voltajeMedido   = 0.0f;
+      corrienteMedida = 0.0f;
+      potenciaActiva  = 0.0f;
+      factorPotencia  = 0.0f;
+      ultimoCalculoEstimacion = millis();
+    }
+  }
+
+  // Guardado periódico en Flash cada 60 segundos mientras haya carga activa
+  if (millis() - ultimoGuardadoFlash >= 60000 && potenciaActiva > 5.0f) {
+    ultimoGuardadoFlash = millis();
+    pref.begin("evse_data", false);
+    pref.putDouble("kwh_total", energiaAcumuladaGlobal);
+    pref.end();
+  }
+}
+
+// =========================================================================
+// COMUNICACIÓN UDP CON EL MAESTRO (SOLO ACTIVO EN MODO ESCLAVO)
+// =========================================================================
+
+void procesarUDP() {
+  int packetSize = udpRecepcion.parsePacket();
+  if (packetSize == sizeof(ComandoMaestro)) {
+    udpRecepcion.read((char*)&comandoRecibido, sizeof(ComandoMaestro));
+    if (comandoRecibido.idCargadorTarget == ID_CARGADOR || comandoRecibido.idCargadorTarget == 0) {
+      bool nuevoEstado = comandoRecibido.autorizarCarga;
+
+      if (nuevoEstado && !cargaActiva) {
+        fallaSobrecorriente     = false;
+        tiempoInicioSesion      = millis();
+        duracionSesionSeg       = 0;
+        energiaSesionActual     = 0.0;
+        pzemEnergiaInicioSesion = -1.0;
+        sesionGuardadaHistorial = false;
+        ultimoCalculoEstimacion = millis();
+      } else if (!nuevoEstado && cargaActiva) {
+        guardarSesionEnHistorial(energiaSesionActual);
+      }
+
+      if (!fallaSobrecorriente) {
+        cargaActiva = nuevoEstado;
+      }
+
+      // CORREGIDO: El Maestro envía siempre porcentaje PWM (10% a 85%)
+      if (comandoRecibido.porcentajePWM >= 10 && comandoRecibido.porcentajePWM <= 85) {
+        corrienteSeleccionada = (int)round(comandoRecibido.porcentajePWM * 0.6f);
+      }
+
+      ultimoComandoMaestro = millis();
+    }
+  }
+
+  // Envío de telemetría al Maestro cada 1000 ms
+  if (millis() - ultimoEnvioUdp >= 1000) {
+    ultimoEnvioUdp = millis();
+
+    uint8_t estadoMaestro = 0;
+    if (estadoActualEVSE == ESTADO_B1 || estadoActualEVSE == ESTADO_B2) estadoMaestro = 1;
+    if (estadoActualEVSE == ESTADO_C) estadoMaestro = 2;
+
+    misDatos.idCargador       = ID_CARGADOR;
+    misDatos.estadoEvse       = estadoMaestro;
+    misDatos.vPiloto          = voltajeCPMedido;
+    misDatos.vRed             = voltajeMedido;
+    misDatos.corriente        = corrienteMedida;
+    misDatos.potencia         = potenciaActiva;
+    misDatos.factorPotencia   = factorPotencia; // Dato real del PZEM-004T
+    misDatos.energiaTotalKwh  = energiaAcumuladaGlobal;
+    misDatos.energiaSesionKwh = energiaSesionActual;
+    misDatos.tiempoSesionSeg  = duracionSesionSeg;
+    misDatos.pzemOk           = pzemEstadoOk;
+    misDatos.sesionActiva     = (estadoActualEVSE == ESTADO_C && cargaActiva);
+
+    IPAddress ipBroadcast = WiFi.localIP();
+    ipBroadcast[3] = 255;
+
+    udpEnvio.beginPacket(ipBroadcast, PUERTO_UDP_TELEMETRIA);
+    udpEnvio.write((uint8_t*)&misDatos, sizeof(DatosCargador));
+    udpEnvio.endPacket();
+  }
+}
+
+// =========================================================================
+// TELEMETRÍA SERIAL DE DIAGNÓSTICO
+// =========================================================================
+
+void imprimirTelemetriaSerial() {
+  if (millis() - ultimoImpresionSerial >= 1000) {
+    ultimoImpresionSerial = millis();
+
+    String strEstado = "A (Standby / +12V)";
+    if (estadoActualEVSE == ESTADO_B1) strEstado = "B1 (Handshake +9V DC)";
+    if (estadoActualEVSE == ESTADO_B2) strEstado = "B2 (Conectado / PWM 1kHz)";
+    if (estadoActualEVSE == ESTADO_C)  strEstado = "C (Cargando / Relé Cerrado)";
+
+    Serial.println("=================== PINTU EV MONITOR ===================");
+    Serial.printf("Modo Hardware (GPIO 9): %s | ID: %d\n", modoAutonomo ? "WALLBOX AUTÓNOMO (0V)" : "ESCLAVO LAN UDP (AL AIRE)", ID_CARGADOR);
+    Serial.printf("Tensión CP: %.2f V | FSM: %s | Carga: %s | Limite: %d A\n", voltajeCPMedido, strEstado.c_str(), cargaActiva ? "ACTIVA" : "DETENIDA", corrienteSeleccionada);
+    Serial.printf("Red Wi-Fi: %s | IP: %s\n", (WiFi.status() == WL_CONNECTED ? "CONECTADO" : "AP LOCAL"), WiFi.localIP().toString().c_str());
+    Serial.printf("PZEM [%s] -> V: %.1f V | I: %.2f A | P: %.1f W | FP: %.2f | E_Ses: %.2f kWh\n",
+                  pzemEstadoOk ? "OK" : "ESTIMADO", voltajeMedido, corrienteMedida, potenciaActiva, factorPotencia, energiaSesionActual);
+    if (fallaSobrecorriente) Serial.println("ALERTA CRÍTICA: FALLA POR SOBRECORRIENTE (>40A)");
+    Serial.println("========================================================\n");
+  }
+}
+
+String formatearTiempo(uint32_t seg) {
+  uint32_t h = seg / 3600;
+  uint32_t m = (seg % 3600) / 60;
+  uint32_t s = seg % 60;
+  char buf[12];
+  snprintf(buf, sizeof(buf), "%02u:%02u:%02u", h, m, s);
+  return String(buf);
+}
+
+// =========================================================================
+// INTERFAZ WEB UNIFICADA (PINTU EV DASHBOARD + FACTOR DE POTENCIA)
+// =========================================================================
+
+void manejarPaginaWeb() {
+  String html = R"rawliteral(
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PINTU EV - Estación EVSE</title>
+    <style>
+        :root {
+            --bg-gradient: linear-gradient(135deg, #090d16 0%, #05070c 100%);
+            --card-bg: rgba(19, 27, 46, 0.75);
+            --card-border: rgba(56, 189, 248, 0.15);
+            --accent-cyan: #38bdf8;
+            --accent-glow: rgba(56, 189, 248, 0.35);
+            --green-active: #10b981;
+            --red-stop: #ef4444;
+            --text-main: #f8fafc;
+            --text-muted: #94a3b8;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg-gradient); color: var(--text-main); min-height: 100vh; padding: 20px 12px; display: flex; justify-content: center; }
+        .container { width: 100%; max-width: 440px; }
+        .header { text-align: center; margin-bottom: 20px; display: flex; flex-direction: column; align-items: center; }
+        .logo-wrapper { width: 95px; height: 95px; background: radial-gradient(circle at 50% 40%, #2a3447 0%, #0d131f 70%, #080c14 100%); border-radius: 50%; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,0.12); box-shadow: 0 12px 30px rgba(0,0,0,0.8), inset 0 1px 2px rgba(255,255,255,0.2); margin-bottom: 10px; }
+        .brand-name { font-size: 22px; font-weight: 900; letter-spacing: 2px; color: var(--text-main); text-shadow: 0 2px 10px rgba(0,0,0,0.9); }
+        .brand-sub { font-size: 10px; font-weight: 800; color: var(--accent-cyan); letter-spacing: 3px; margin-top: 2px; }
+        .mode-badge { margin-top: 8px; padding: 4px 12px; border-radius: 12px; font-size: 10px; font-weight: 800; letter-spacing: 1px; background: rgba(56, 189, 248, 0.15); border: 1px solid var(--accent-cyan); color: var(--accent-cyan); }
+        .card { background: var(--card-bg); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid var(--card-border); border-radius: 20px; padding: 18px; margin-bottom: 16px; box-shadow: 0 15px 35px rgba(0,0,0,0.4); }
+        .status-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+        .status-pill { padding: 6px 14px; border-radius: 20px; font-size: 11px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; text-align: center; }
+        .status-charging { background: rgba(16, 185, 129, 0.15); color: var(--green-active); border: 1px solid var(--green-active); animation: pulseGlow 2s infinite; }
+        .status-standby { background: rgba(234, 179, 8, 0.15); color: #eab308; border: 1px solid #eab308; }
+        .status-stopped { background: rgba(239, 68, 68, 0.15); color: var(--red-stop); border: 1px solid var(--red-stop); }
+        @keyframes pulseGlow { 0% { box-shadow: 0 0 5px rgba(16, 185, 129, 0.2); } 50% { box-shadow: 0 0 18px rgba(16, 185, 129, 0.6); } 100% { box-shadow: 0 0 5px rgba(16, 185, 129, 0.2); } }
+        .pzem-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 8px; }
+        .metric-card { background: rgba(0, 0, 0, 0.25); border: 1px solid rgba(255, 255, 255, 0.05); border-radius: 14px; padding: 12px; text-align: center; }
+        .metric-val { font-size: 24px; font-weight: 800; color: #fff; margin-top: 2px; }
+        .metric-unit { font-size: 13px; color: var(--accent-cyan); font-weight: 600; }
+        .metric-lbl { font-size: 10px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 1px; }
+        .section-label { font-size: 11px; font-weight: 700; color: var(--text-muted); letter-spacing: 1px; margin-bottom: 10px; text-transform: uppercase; }
+        .amp-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 14px; }
+        .btn-amp { background: rgba(255, 255, 255, 0.04); border: 1px solid var(--card-border); color: var(--text-main); padding: 12px 0; border-radius: 12px; font-size: 12px; font-weight: 800; cursor: pointer; transition: all 0.2s ease; }
+        .btn-amp.active { background: var(--accent-cyan); color: #090d16; border-color: var(--accent-cyan); box-shadow: 0 0 18px var(--accent-glow); }
+        .btn-power { width: 100%; padding: 15px; border-radius: 14px; border: none; font-size: 15px; font-weight: 800; cursor: pointer; letter-spacing: 1px; }
+        .btn-power.start { background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #fff; box-shadow: 0 6px 18px rgba(16, 185, 129, 0.3); }
+        .btn-power.stop { background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%); color: #fff; box-shadow: 0 6px 18px rgba(239, 68, 68, 0.3); }
+        input, select { width: 100%; padding: 11px; border-radius: 10px; border: 1px solid var(--card-border); background: rgba(0, 0, 0, 0.3); color: var(--text-main); font-size: 13px; margin-top: 4px; margin-bottom: 10px; }
+        .info-row { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 6px; }
+        .info-lbl { color: var(--text-muted); }
+        .info-val { font-weight: 700; }
+        .btn-save { background: var(--accent-cyan); color: #000; border: none; padding: 12px; font-weight: 800; border-radius: 10px; width: 100%; cursor: pointer; }
+        .btn-red { background: #ef4444; color: #fff; border: none; padding: 10px; font-weight: 800; border-radius: 10px; width: 100%; cursor: pointer; margin-top: 8px; }
+        .btn-scan { background: rgba(255,255,255,0.08); color: #fff; border: none; padding: 10px; font-weight: 700; border-radius: 10px; width: 100%; margin-bottom: 8px; cursor: pointer; }
+        .footer { text-align: center; font-size: 10px; color: var(--text-muted); letter-spacing: 2px; margin-top: 10px; }
+        .chart-card { display: flex; flex-direction: column; gap: 10px; }
+        .chart-container { display: flex; align-items: flex-end; height: 120px; gap: 4px; padding-bottom: 5px; border-bottom: 1px solid rgba(255,255,255,0.1); margin-top: 5px; }
+        .bar-wrapper { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; }
+        .bar { width: 100%; max-width: 25px; background: linear-gradient(180deg, var(--accent-cyan) 0%, #0284c7 100%); border-radius: 4px 4px 0 0; transition: height 0.6s ease; min-height: 2px; box-shadow: 0 0 8px rgba(56, 189, 248, 0.4); }
+        .bar-lbl { font-size: 9px; color: var(--text-muted); margin-top: 6px; }
+        .bar-val { font-size: 9px; font-weight: 800; margin-bottom: 4px; color: #fff; }
+        .input-group { display: flex; gap: 8px; margin-bottom: 14px; }
+        .input-group input { margin-bottom: 0; }
+        .input-group button { width: auto; padding: 0 18px; }
+        .slave-notice { font-size: 12px; color: #eab308; text-align: center; padding: 10px; background: rgba(234,179,8,0.1); border: 1px solid rgba(234,179,8,0.4); border-radius: 10px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <div class="logo-wrapper">
+                <svg viewBox="0 0 100 100" style="width: 65px; height: 65px;">
+                    <defs>
+                        <linearGradient id="pMetal" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stop-color="#cbd5e1" />
+                            <stop offset="50%" stop-color="#64748b" />
+                            <stop offset="100%" stop-color="#1e293b" />
+                        </linearGradient>
+                        <linearGradient id="boltCyan" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stop-color="#ffffff" />
+                            <stop offset="40%" stop-color="#38bdf8" />
+                            <stop offset="100%" stop-color="#0284c7" />
+                        </linearGradient>
+                    </defs>
+                    <path d="M 32 20 H 62 C 76 20, 76 52, 62 52 H 48 V 80 H 32 Z" fill="url(#pMetal)" />
+                    <path d="M 48 31 H 58 C 64 31, 64 41, 58 41 H 48 Z" fill="#0d131f" />
+                    <path d="M 58 14 L 43 42 H 52 L 40 74 L 57 44 H 48 Z" fill="url(#boltCyan)" />
+                </svg>
+            </div>
+            <div class="brand-name">PINTU EV</div>
+            <div class="brand-sub">POWERED BY OHM EV</div>
+            <div id="mode-badge" class="mode-badge">CARGANDO MODO...</div>
+        </div>
+
+        <div class="card">
+            <div class="status-header">
+                <span class="section-label">Mediciones PZEM-004T</span>
+                <div id="st-pill" class="status-pill status-standby">EN ESPERA</div>
+            </div>
+
+            <div class="pzem-grid">
+                <div class="metric-card">
+                    <div class="metric-lbl">Potencia</div>
+                    <div class="metric-val"><span id="val-power">0.0</span> <span class="metric-unit">kW</span></div>
+                </div>
+                <div class="metric-card">
+                    <div class="metric-lbl">Corriente</div>
+                    <div class="metric-val"><span id="val-curr">0.0</span> <span class="metric-unit">A</span></div>
+                </div>
+                <div class="metric-card">
+                    <div class="metric-lbl">Voltaje</div>
+                    <div class="metric-val"><span id="val-volt">0</span> <span class="metric-unit">V</span></div>
+                </div>
+                <div class="metric-card">
+                    <div class="metric-lbl">Energía Sesión</div>
+                    <div class="metric-val"><span id="val-energy">0.00</span> <span class="metric-unit">kWh</span></div>
+                </div>
+                <div class="metric-card" style="grid-column: span 2;">
+                    <div class="metric-lbl">Factor de Potencia</div>
+                    <div class="metric-val"><span id="val-pf">0.00</span> <span class="metric-unit">cos φ</span></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card" id="card-control">
+            <div class="section-label">Control de Carga (<span id="amp-assigned">32</span> A Asignados)</div>
+            <div id="autonomous-controls">
+                <div class="amp-grid">
+                    <button onclick="setAmp(8)" id="btn8" class="btn-amp">8A</button>
+                    <button onclick="setAmp(16)" id="btn16" class="btn-amp">16A</button>
+                    <button onclick="setAmp(24)" id="btn24" class="btn-amp">24A</button>
+                    <button onclick="setAmp(32)" id="btn32" class="btn-amp">32A</button>
+                    <button onclick="setAmp(40)" id="btn40" class="btn-amp">40A</button>
+                </div>
+                <div id="ctrl-action"></div>
+            </div>
+            <div id="slave-notice" class="slave-notice" style="display:none;">
+                Modo Esclavo Activo (GPIO 9 al aire): Relé y límite de corriente comandados por el Maestro LAN.
+            </div>
+        </div>
+
+        <div class="card" id="card-limits">
+            <div class="section-label">Programación de Parada Automática</div>
+            <div class="info-row">
+                <span class="info-lbl">Límite por Energía (kWh):</span>
+                <span id="lbl-lim-kwh" class="info-val" style="color: var(--accent-cyan);">Sin límite</span>
+            </div>
+            <div class="input-group">
+                <input type="number" id="in-lim-kwh" placeholder="Ej: 15.5 (0 para anular)" step="0.1">
+                <button onclick="setLimit('kwh')" class="btn-save">Fijar</button>
+            </div>
+
+            <div class="info-row">
+                <span class="info-lbl">Límite por Tiempo (Horas):</span>
+                <span id="lbl-lim-time" class="info-val" style="color: var(--accent-cyan);">Sin límite</span>
+            </div>
+            <div class="input-group" style="margin-bottom:0;">
+                <input type="number" id="in-lim-time" placeholder="Ej: 4.5 (0 para anular)" step="0.1">
+                <button onclick="setLimit('horas')" class="btn-save">Fijar</button>
+            </div>
+        </div>
+
+        <div class="card chart-card">
+            <div class="section-label">Historial (Últimas 10 Sesiones en kWh)</div>
+            <div class="chart-container" id="history-chart"></div>
+        </div>
+
+        <div class="card">
+            <div class="section-label">Conexión a Red Wi-Fi</div>
+            <div class="info-row">
+                <span class="info-lbl">Estado Red Local:</span>
+                <span id="wifi-st" class="info-val">Desconectado</span>
+            </div>
+            <div class="info-row">
+                <span class="info-lbl">IP Asignada:</span>
+                <span id="wifi-ip" class="info-val" style="color: var(--accent-cyan);">--</span>
+            </div>
+            <div class="info-row">
+                <span class="info-lbl">Tensión Control Pilot:</span>
+                <span id="cp-volt" class="info-val" style="color: var(--accent-cyan);">-- V</span>
+            </div>
+
+            <button onclick="buscarWifis()" class="btn-scan" style="margin-top:8px;">BUSCAR REDES DISPONIBLES</button>
+            <select id="wifi-list"><option value="">Seleccione su red...</option></select>
+            <input type="password" id="home-pass" placeholder="Contraseña de la Red Wi-Fi">
+            <button onclick="guardarHomeWifi()" class="btn-save">CONECTAR A MI RED WI-FI</button>
+            <button onclick="borrarWifi()" class="btn-red">OLVIDAR RED WI-FI (MODO AP)</button>
+        </div>
+
+        <div class="card">
+            <div class="section-label">Actualización de Software (OTA)</div>
+            <form method='POST' action='/update' enctype='multipart/form-data' id='upload_form'>
+                <input type='file' name='update' style='margin-bottom: 10px;'>
+                <button type='submit' class='btn-save' style='background: #eab308; color: #000;'>ACTUALIZAR FIRMWARE (.BIN)</button>
+            </form>
+        </div>
+        <div class="footer">PINTU EV • ESP32-S3 DUAL MODE EVSE</div>
+    </div>
+
+    <script>
+        function updateDashboard() {
+            fetch('/api').then(r => r.json()).then(d => {
+                document.getElementById('val-power').innerText = (d.potencia / 1000).toFixed(2);
+                document.getElementById('val-curr').innerText = d.corriente.toFixed(1);
+                document.getElementById('val-volt').innerText = Math.round(d.voltaje);
+                document.getElementById('val-energy').innerText = d.energiaSesion.toFixed(2);
+                document.getElementById('val-pf').innerText = d.factorPotencia.toFixed(2);
+                document.getElementById('cp-volt').innerText = d.voltajeCP.toFixed(1) + ' V';
+                document.getElementById('amp-assigned').innerText = d.ampSel;
+
+                let badge = document.getElementById('mode-badge');
+                if (d.modoAutonomo) {
+                    badge.innerText = 'MODO WALLBOX AUTÓNOMO (PIN 9 = 0V)';
+                    document.getElementById('autonomous-controls').style.display = 'block';
+                    document.getElementById('card-limits').style.display = 'block';
+                    document.getElementById('slave-notice').style.display = 'none';
+                } else {
+                    badge.innerText = 'MODO ESCLAVO LAN • ID #' + d.idCargador;
+                    document.getElementById('autonomous-controls').style.display = 'none';
+                    document.getElementById('card-limits').style.display = 'none';
+                    document.getElementById('slave-notice').style.display = 'block';
+                }
+
+                document.getElementById('wifi-st').innerText = d.wifiConectado ? 'CONECTADO' : 'DESCONECTADO';
+                document.getElementById('wifi-st').style.color = d.wifiConectado ? '#10b981' : '#ef4444';
+                document.getElementById('wifi-ip').innerText = d.wifiIp;
+
+                document.getElementById('lbl-lim-kwh').innerText = d.limKwh > 0 ? d.limKwh.toFixed(2) + ' kWh' : 'Sin límite';
+                document.getElementById('lbl-lim-time').innerText = d.limHoras > 0 ? d.limHoras.toFixed(2) + ' Hrs' : 'Sin límite';
+
+                let pill = document.getElementById('st-pill');
+                if (d.sobrecorriente) {
+                    pill.innerText = "FALLA: >40A";
+                    pill.className = "status-pill status-stopped";
+                } else if (!d.activa) {
+                    pill.innerText = "DETENIDO";
+                    pill.className = "status-pill status-stopped";
+                } else if (d.estadoEvse === "ESTADO_C") {
+                    pill.innerText = "CARGANDO";
+                    pill.className = "status-pill status-charging";
+                } else if (d.estadoEvse === "ESTADO_B1" || d.estadoEvse === "ESTADO_B2") {
+                    pill.innerText = "CONECTADO";
+                    pill.className = "status-pill status-standby";
+                } else {
+                    pill.innerText = "EN ESPERA";
+                    pill.className = "status-pill status-standby";
+                }
+
+                [8, 16, 24, 32, 40].forEach(a => {
+                    let b = document.getElementById('btn' + a);
+                    if (a === d.ampSel) b.classList.add('active');
+                    else b.classList.remove('active');
+                });
+
+                let actionBox = document.getElementById('ctrl-action');
+                if (d.activa && !d.sobrecorriente) {
+                    actionBox.innerHTML = '<button onclick="setPower(0)" class="btn-power stop">DETENER CARGA</button>';
+                } else {
+                    actionBox.innerHTML = '<button onclick="setPower(1)" class="btn-power start">INICIAR CARGA</button>';
+                }
+
+                let chartBox = document.getElementById('history-chart');
+                let maxValue = Math.max(...d.sesiones, 0.1);
+                let chartHTML = '';
+                d.sesiones.forEach((val, idx) => {
+                    let heightPct = (val / maxValue) * 100;
+                    let displayVal = val > 0 ? val.toFixed(1) : '-';
+                    chartHTML += `
+                    <div class="bar-wrapper">
+                        <div class="bar-val">${displayVal}</div>
+                        <div class="bar" style="height: ${heightPct}%;"></div>
+                        <div class="bar-lbl">#${idx + 1}</div>
+                    </div>`;
+                });
+                chartBox.innerHTML = chartHTML;
+            });
+        }
+        function setAmp(v) { fetch('/setAmp?val=' + v).then(() => updateDashboard()); }
+        function setPower(s) { fetch('/setPower?state=' + s).then(() => updateDashboard()); }
+        function setLimit(type) {
+            let inputId = type === 'kwh' ? 'in-lim-kwh' : 'in-lim-time';
+            let val = document.getElementById(inputId).value;
+            if (val === "") val = "0";
+            fetch('/setLimit?' + type + '=' + val).then(() => {
+                document.getElementById(inputId).value = '';
+                updateDashboard();
+            });
+        }
+        function buscarWifis() {
+            let lst = document.getElementById('wifi-list');
+            lst.innerHTML = '<option>Buscando redes...</option>';
+            fetch('/scanWifi').then(r => r.json()).then(redes => {
+                lst.innerHTML = '';
+                redes.forEach(r => {
+                    let opt = document.createElement('option');
+                    opt.value = r; opt.innerText = r;
+                    lst.appendChild(opt);
+                });
+            });
+        }
+        function guardarHomeWifi() {
+            let ssid = document.getElementById('wifi-list').value;
+            let pass = document.getElementById('home-pass').value;
+            if(!ssid) { alert('Selecciona una red'); return; }
+            fetch('/setHomeWifi?ssid=' + encodeURIComponent(ssid) + '&pass=' + encodeURIComponent(pass))
+            .then(r => r.text()).then(m => alert(m));
+        }
+        function borrarWifi() {
+            if(confirm('¿Deseas olvidar la red Wi-Fi y reiniciar en Modo AP?')) {
+                fetch('/resetWifi').then(() => { alert('Red borrada. Reiniciando...'); location.reload(); });
+            }
+        }
+        setInterval(updateDashboard, 1000);
+        updateDashboard();
+    </script>
+</body>
+</html>
+)rawliteral";
+
+  server.send(200, "text/html", html);
+}
+
+void manejarApiData() {
+  String estadoStr = "ESTADO_A";
+  if (estadoActualEVSE == ESTADO_B1) estadoStr = "ESTADO_B1";
+  if (estadoActualEVSE == ESTADO_B2) estadoStr = "ESTADO_B2";
+  if (estadoActualEVSE == ESTADO_C)  estadoStr = "ESTADO_C";
+
+  String json = "{";
+  json += "\"modoAutonomo\":" + String(modoAutonomo ? "true" : "false") + ",";
+  json += "\"idCargador\":" + String(ID_CARGADOR) + ",";
+  json += "\"activa\":" + String(cargaActiva ? "true" : "false") + ",";
+  json += "\"sobrecorriente\":" + String(fallaSobrecorriente ? "true" : "false") + ",";
+  json += "\"limKwh\":" + String(limiteKwh, 2) + ",";
+  json += "\"limHoras\":" + String(limiteHoras, 2) + ",";
+  json += "\"estadoEvse\":\"" + estadoStr + "\",";
+  json += "\"voltajeCP\":" + String(voltajeCPMedido, 1) + ",";
+  json += "\"potencia\":" + String(potenciaActiva, 1) + ",";
+  json += "\"corriente\":" + String(corrienteMedida, 1) + ",";
+  json += "\"voltaje\":" + String(voltajeMedido, 1) + ",";
+  json += "\"factorPotencia\":" + String(factorPotencia, 2) + ",";
+  json += "\"energiaSesion\":" + String(energiaSesionActual, 2) + ",";
+  json += "\"tSesionFmt\":\"" + formatearTiempo(duracionSesionSeg) + "\",";
+  json += "\"ampSel\":" + String(corrienteSeleccionada) + ",";
+  json += "\"wifiConectado\":" + String(WiFi.status() == WL_CONNECTED ? "true" : "false") + ",";
+  json += "\"wifiSsid\":\"" + (WiFi.status() == WL_CONNECTED ? WiFi.SSID() : "Ninguna") + "\",";
+  json += "\"wifiIp\":\"" + (WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : "--") + "\",";
+
+  json += "\"sesiones\":[";
+  for (int i = 0; i < 10; i++) {
+    json += String(ultimasSesiones[i], 2);
+    if (i < 9) json += ",";
+  }
+  json += "]";
+  json += "}";
+
+  server.send(200, "application/json", json);
+}
+
+void manejarSetAmp() {
+  if (!modoAutonomo) {
+    server.send(403, "text/plain", "Bloqueado en Modo Esclavo");
+    return;
+  }
+  if (server.hasArg("val")) {
+    int val = server.arg("val").toInt();
+    if (val == 8 || val == 16 || val == 24 || val == 32 || val == 40) {
+      corrienteSeleccionada = val;
+    }
+  }
+  server.send(200, "text/plain", "OK");
+}
+
+void manejarSetPower() {
+  if (!modoAutonomo) {
+    server.send(403, "text/plain", "Bloqueado en Modo Esclavo");
+    return;
+  }
+  if (server.hasArg("state")) {
+    bool nuevoEstado = (server.arg("state").toInt() == 1);
+
+    if (nuevoEstado && !cargaActiva) {
+      fallaSobrecorriente     = false;
+      tiempoInicioSesion      = millis();
+      duracionSesionSeg       = 0;
+      energiaSesionActual     = 0.0;
+      pzemEnergiaInicioSesion = -1.0;
+      sesionGuardadaHistorial = false;
+      ultimoCalculoEstimacion = millis();
+    } else if (!nuevoEstado && cargaActiva) {
+      guardarSesionEnHistorial(energiaSesionActual);
+    }
+
+    cargaActiva = nuevoEstado;
+  }
+  server.send(200, "text/plain", "OK");
+}
+
+void manejarSetLimit() {
+  if (!modoAutonomo) {
+    server.send(403, "text/plain", "Bloqueado en Modo Esclavo");
+    return;
+  }
+  if (server.hasArg("kwh"))   limiteKwh   = server.arg("kwh").toFloat();
+  if (server.hasArg("horas")) limiteHoras = server.arg("horas").toFloat();
+  server.send(200, "text/plain", "OK");
+}
+
+void manejarScanWifi() {
+  int n = WiFi.scanNetworks();
+  String json = "[";
+  for (int i = 0; i < n; ++i) {
+    if (i > 0) json += ",";
+    json += "\"" + WiFi.SSID(i) + "\"";
+  }
+  json += "]";
+  server.send(200, "application/json", json);
+}
+
+void manejarSetHomeWifi() {
+  if (server.hasArg("ssid") && server.hasArg("pass")) {
+    String ssid = server.arg("ssid");
+    String pass = server.arg("pass");
+
+    pref.begin("evse_data", false);
+    pref.putString("home_ssid", ssid);
+    pref.putString("home_pass", pass);
+    pref.end();
+
+    server.send(200, "text/plain", "Guardado. Intentando conectar...");
+    WiFi.begin(ssid.c_str(), pass.c_str());
+    return;
+  }
+  server.send(400, "text/plain", "Datos incompletos");
+}
+
+void manejarResetWifi() {
+  pref.begin("evse_data", false);
+  pref.remove("home_ssid");
+  pref.remove("home_pass");
+  pref.end();
+  server.send(200, "text/plain", "Red olvidada.");
+  delay(200);
+  ESP.restart();
+}
+
+// =========================================================================
+// SETUP Y LOOP PRINCIPAL
+// =========================================================================
+
+void setup() {
+  Serial.begin(115200);
+  delay(500);
+
+  // Lectura de selector de modo hardware (GPIO 9):
+  // 0V (GND) -> LOW -> Wallbox Autónomo (cargaActiva = true)
+  // Al aire   -> HIGH (INPUT_PULLUP) -> Esclavo LAN UDP (espera orden del Maestro)
+  pinMode(PIN_SELECTOR_MODO, INPUT_PULLUP);
+  modoAutonomo = (digitalRead(PIN_SELECTOR_MODO) == LOW);
+  cargaActiva  = modoAutonomo;
+
+  rgbLed.begin();
+  rgbLed.setPixelColor(0, modoAutonomo ? rgbLed.Color(0, 0, 255) : rgbLed.Color(0, 180, 255));
+  rgbLed.show();
+
+  // Inicialización PZEM-004T v3.0 en UART1
+  Serial1.begin(9600, SERIAL_8N1, PIN_PZEM_RX, PIN_PZEM_TX);
+  pzem = new PZEM004Tv30(Serial1, PIN_PZEM_RX, PIN_PZEM_TX);
+
+  analogReadResolution(12);
+  analogSetPinAttenuation(PIN_ADC_CP, ADC_11db);
+
+  tiempoInicioSesion = millis();
+
+  pref.begin("evse_data", false);
+  energiaAcumuladaGlobal = pref.getDouble("kwh_total", 0.0);
+  apPasswordActual       = pref.getString("ap_pass", apPasswordDefecto);
+  homeSsidActual         = pref.getString("home_ssid", "");
+  homePassActual         = pref.getString("home_pass", "");
+  pref.getBytes("historial", ultimasSesiones, sizeof(ultimasSesiones));
+  pref.end();
+
+  pinMode(PIN_RELE, OUTPUT);
+  digitalWrite(PIN_RELE, HIGH); // Relé Abierto (Active LOW)
+
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcAttach(PIN_PWM, PWM_FREQ, PWM_RES);
+#else
+  ledcSetup(CANAL_PWM, PWM_FREQ, PWM_RES);
+  ledcAttachPin(PIN_PWM, CANAL_PWM);
+#endif
+
+  // Estado inicial seguro (lógica directa): 1023 = +12V DC en Control Pilot
+  escribirPWM(1023);
+
+  // Configuración Wi-Fi (AP + Estación)
+  WiFi.mode(WIFI_AP_STA);
+  WiFi.setSleep(false); // Evita latencia en recepción de paquetes UDP
+  WiFi.softAP(modoAutonomo ? AP_SSID_AUTONOMO : AP_SSID_ESCLAVO, apPasswordActual.c_str());
+
+  if (homeSsidActual.length() > 0) {
+    WiFi.begin(homeSsidActual.c_str(), homePassActual.c_str());
+  }
+
+  udpRecepcion.begin(PUERTO_UDP_COMANDOS);
+
+  server.on("/", manejarPaginaWeb);
+  server.on("/api", manejarApiData);
+  server.on("/setAmp", manejarSetAmp);
+  server.on("/setPower", manejarSetPower);
+  server.on("/setLimit", manejarSetLimit);
+  server.on("/scanWifi", manejarScanWifi);
+  server.on("/setHomeWifi", manejarSetHomeWifi);
+  server.on("/resetWifi", manejarResetWifi);
+
+  server.on("/update", HTTP_POST, []() {
+    server.sendHeader("Connection", "close");
+    server.send(200, "text/html", "<body style='background:#090d16;color:#fff;font-family:sans-serif;text-align:center;padding-top:50px;'><h2>Actualización Exitosa</h2><p>El cargador PINTU EV se está reiniciando...</p></body>");
+    ESP.restart();
+  }, []() {
+    HTTPUpload& upload = server.upload();
+    if (upload.status == UPLOAD_FILE_START) {
+      if (!Update.begin(UPDATE_SIZE_UNKNOWN)) Update.printError(Serial);
+    } else if (upload.status == UPLOAD_FILE_WRITE) {
+      if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) Update.printError(Serial);
+    } else if (upload.status == UPLOAD_FILE_END) {
+      if (!Update.end(true)) Update.printError(Serial);
+    }
+  });
+
+  server.begin();
+}
+
+void loop() {
+  // Lectura continua del pin selector (permite conmutar en caliente sin reiniciar)
+  if (millis() - ultimoChequeoModoMs >= 200) {
+    ultimoChequeoModoMs = millis();
+    bool lecturaModo = (digitalRead(PIN_SELECTOR_MODO) == LOW);
+    if (lecturaModo != modoAutonomo) {
+      modoAutonomo = lecturaModo;
+      if (modoAutonomo) {
+        corrienteSeleccionada = 32;
+        cargaActiva = true;
+      } else {
+        cargaActiva = false;
+      }
+      Serial.printf("[MODO] Conmutado a: %s\n", modoAutonomo ? "WALLBOX AUTÓNOMO" : "ESCLAVO LAN UDP");
+    }
+  }
+
+  server.handleClient();
+  procesarEstadoCP();
+  actualizarMedicionesElectricas();
+  actualizarLedEstado();
+
+  // Comunicación UDP activa únicamente cuando GPIO 9 está al aire (Modo Esclavo)
+  if (!modoAutonomo && WiFi.status() == WL_CONNECTED) {
+    procesarUDP();
+  }
+
+  // --- PROTECCIONES DE SEGURIDAD Y LÍMITES ---
+  if (cargaActiva) {
+    // Protección de sobrecorriente real (aplica en ambos modos si el PZEM mide > 40A)
+    if (pzemEstadoOk && corrienteMedida > 40.0f) {
+      cargaActiva = false;
+      fallaSobrecorriente = true;
+      digitalWrite(PIN_RELE, HIGH);
+      escribirPWM(1023);
+      guardarSesionEnHistorial(energiaSesionActual);
+    }
+    // Límites programados por usuario (aplican en Modo Wallbox Autónomo)
+    else if (modoAutonomo) {
+      if (limiteKwh > 0.0f && energiaSesionActual >= limiteKwh) {
+        cargaActiva = false;
+        guardarSesionEnHistorial(energiaSesionActual);
+      } else if (limiteHoras > 0.0f && (duracionSesionSeg / 3600.0f) >= limiteHoras) {
+        cargaActiva = false;
+        guardarSesionEnHistorial(energiaSesionActual);
+      }
+    }
+  }
+
+  imprimirTelemetriaSerial();
+
+  // --- CONTROL DE SALIDAS EVSE (PWM DIRECTO + RELÉ) ---
+  if (!cargaActiva) {
+    escribirPWM(1023);            // +12V DC continuo en Control Pilot
+    digitalWrite(PIN_RELE, HIGH); // Relé ABIERTO
+  } else {
+    switch (estadoActualEVSE) {
+      case ESTADO_A:
+        escribirPWM(1023);            // +12V DC continuo
+        digitalWrite(PIN_RELE, HIGH); // Relé ABIERTO
+        break;
+
+      case ESTADO_B1:
+        // Handshake inicial: +9V DC continuo (PWM 100%) durante 100 ms antes de oscilar
+        escribirPWM(1023);
+        digitalWrite(PIN_RELE, HIGH);
+        if (millis() - tEntradaEstado >= TIEMPO_HANDSHAKE_B1_MS) {
+          estadoActualEVSE = ESTADO_B2;
+        }
+        break;
+
+      case ESTADO_B2:
+        // Vehículo conectado y listo: PWM 1 kHz activo según corriente asignada
+        {
+          int duty = obtenerDutyCyclePWM(corrienteSeleccionada);
+          escribirPWM(duty);
+          digitalWrite(PIN_RELE, HIGH); // Relé ABIERTO en Estado B
+        }
+        break;
+
+      case ESTADO_C:
+        // Vehículo solicita carga (+6V): Mantiene PWM y cierra contactor tras retardo
+        {
+          if (estadoAnteriorEVSE != ESTADO_C) {
+            tiempoInicioSesion      = millis();
+            duracionSesionSeg       = 0;
+            energiaSesionActual     = 0.0;
+            pzemEnergiaInicioSesion = -1.0;
+            sesionGuardadaHistorial = false;
+          }
+          duracionSesionSeg = (millis() - tiempoInicioSesion) / 1000;
+
+          int duty = obtenerDutyCyclePWM(corrienteSeleccionada);
+          escribirPWM(duty);
+
+          if (millis() - tEntradaEstado >= TIEMPO_DELAY_RELE_C_MS) {
+            digitalWrite(PIN_RELE, LOW);  // Cierra contactor principal
+          } else {
+            digitalWrite(PIN_RELE, HIGH); // Estabilización previa al cierre
+          }
+        }
+        break;
+    }
+  }
+
+  // Apertura inmediata de relé y registro en historial al finalizar o desconectar en Estado C
+  if (estadoAnteriorEVSE == ESTADO_C && estadoActualEVSE != ESTADO_C) {
+    digitalWrite(PIN_RELE, HIGH);
+    guardarSesionEnHistorial(energiaSesionActual);
+  }
+
+  estadoAnteriorEVSE = estadoActualEVSE;
+}

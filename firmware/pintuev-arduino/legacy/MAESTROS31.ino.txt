@@ -1,0 +1,693 @@
+// =========================================================================
+// MAESTRO PINTU EV (ESP32-S3) - CONTROL MULTI-CARGADOR LAN UDP + MQTT FULL
+// - Recibe telemetría completa (incluyendo Factor de Potencia real PZEM)
+// - Publica telemetría JSON por estación vía MQTT al Servidor Central
+// - Control independiente por cargador (Relé y PWM/Amperios) desde MQTT y Web
+// =========================================================================
+
+#include <Arduino.h>
+#include <WiFi.h>
+#include <WiFiUdp.h>
+#include <PubSubClient.h>
+#include <ArduinoJson.h>
+#include <WiFiManager.h>
+#include <WebServer.h>
+#include <ESPmDNS.h>
+#include <NetBIOS.h>
+#include <Preferences.h>
+
+#define MAX_CARGADORES 4
+
+// Puertos UDP LAN para comunicación Maestro <-> Esclavos
+const unsigned int PUERTO_UDP_TELEMETRIA = 8888;
+const unsigned int PUERTO_UDP_COMANDOS   = 8889;
+WiFiUDP udpRecepcion;
+WiFiUDP udpEnvio;
+
+// Configuración de Servidor MQTT
+Preferences pref;
+char srv_host[64] = "";
+char srv_port[6]  = "1883";
+char srv_user[32] = "";
+char srv_pass[32] = "";
+const char* CLIENT_ID = "maestro-pintuev-01";
+
+// Tópicos MQTT
+const char* TOPIC_CMD_GENERAL   = "pintuev/maestro/comandos";
+const char* TOPIC_CMD_WILDCARD  = "pintuev/maestro/comandos/+";
+const char* TOPIC_TEL_BASE      = "pintuev/maestro/telemetria/";
+const char* TOPIC_EVENTOS       = "pintuev/maestro/eventos";
+
+// Variables de Control Independiente por Cargador (Índices 1..MAX_CARGADORES)
+bool autorizarCargador[MAX_CARGADORES + 1] = {false};
+float amperiosCargador[MAX_CARGADORES + 1] = {32.0f, 32.0f, 32.0f, 32.0f, 32.0f};
+uint8_t pwmCargador[MAX_CARGADORES + 1]    = {53, 53, 53, 53, 53};
+bool controlRemotoSrv[MAX_CARGADORES + 1]  = {false}; // true si la última orden vino del Servidor MQTT
+
+struct RegistroSesion {
+  uint8_t idCargador;
+  float energiaKwh;
+  uint32_t duracionSeg;
+};
+RegistroSesion historialSesiones[10];
+int indiceHistorial = 0;
+int totalSesionesGuardadas = 0;
+
+// Estructura exacta recibida desde cada cargador esclavo por UDP
+typedef struct __attribute__((packed)) {
+  uint8_t idCargador;
+  uint8_t estadoEvse;
+  float vPiloto;
+  float vRed;
+  float corriente;
+  float potencia;
+  float factorPotencia;
+  double energiaTotalKwh;
+  double energiaSesionKwh;
+  uint32_t tiempoSesionSeg;
+  bool pzemOk;
+  bool sesionActiva;
+} DatosCargador;
+
+// Estructura exacta enviada hacia cada cargador esclavo por UDP
+typedef struct __attribute__((packed)) {
+  uint8_t idCargadorTarget;
+  bool autorizarCarga;
+  uint8_t porcentajePWM;
+} ComandoMaestro;
+
+DatosCargador cargadores[MAX_CARGADORES] = {0};
+bool sesionPreviaActiva[MAX_CARGADORES + 1] = {false};
+unsigned long ultimoVistoCargador[MAX_CARGADORES + 1] = {0};
+
+unsigned long ultimoIntentoMqtt = 0;
+unsigned long ultimoPubMqttMs   = 0;
+uint8_t indicePubCargador       = 1;
+
+WiFiClient espClient;
+PubSubClient mqtt(espClient);
+WebServer server(80);
+
+// --- INTERFAZ WEB DARK THEME PINTU EV ---
+const char index_html[] PROGMEM = R"rawliteral(
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Maestro PINTU EV</title>
+    <style>
+        :root { --bg-gradient: linear-gradient(135deg, #090d16 0%, #05070c 100%); --card-bg: rgba(19, 27, 46, 0.75); --card-border: rgba(56, 189, 248, 0.15); --accent-cyan: #38bdf8; --green-active: #10b981; --red-stop: #ef4444; --text-main: #f8fafc; --text-muted: #94a3b8; }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        body { background: var(--bg-gradient); color: var(--text-main); min-height: 100vh; padding: 20px 12px; display: flex; justify-content: center; }
+        .container { width: 100%; max-width: 520px; }
+        .header { text-align: center; margin-bottom: 20px; display: flex; flex-direction: column; align-items: center; }
+        .logo-wrapper { width: 80px; height: 80px; background: radial-gradient(circle at 50% 40%, #2a3447 0%, #0d131f 70%, #080c14 100%); border-radius: 50%; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,0.12); box-shadow: 0 12px 30px rgba(0,0,0,0.8); margin-bottom: 10px; }
+        .brand-name { font-size: 22px; font-weight: 900; letter-spacing: 2px; text-shadow: 0 2px 10px rgba(0,0,0,0.9); }
+        .brand-sub { font-size: 10px; font-weight: 800; color: var(--accent-cyan); letter-spacing: 3px; margin-top: 2px; margin-bottom: 10px;}
+        .badges-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+        .card { background: var(--card-bg); backdrop-filter: blur(12px); border: 1px solid var(--card-border); border-radius: 20px; padding: 18px; margin-bottom: 16px; box-shadow: 0 15px 35px rgba(0,0,0,0.4); }
+        .status-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+        .status-pill { padding: 6px 12px; border-radius: 20px; font-size: 10px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; }
+        .status-charging { background: rgba(16, 185, 129, 0.15); color: var(--green-active); border: 1px solid var(--green-active); animation: pulseGlow 2s infinite; }
+        .status-standby { background: rgba(234, 179, 8, 0.15); color: #eab308; border: 1px solid #eab308; }
+        .status-stopped { background: rgba(239, 68, 68, 0.15); color: var(--red-stop); border: 1px solid var(--red-stop); }
+        .status-server { background: rgba(56, 189, 248, 0.15); color: var(--accent-cyan); border: 1px solid var(--accent-cyan); }
+        @keyframes pulseGlow { 0% { box-shadow: 0 0 5px rgba(16, 185, 129, 0.2); } 50% { box-shadow: 0 0 18px rgba(16, 185, 129, 0.6); } 100% { box-shadow: 0 0 5px rgba(16, 185, 129, 0.2); } }
+        .pzem-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 8px; }
+        .metric-card { background: rgba(0, 0, 0, 0.25); border: 1px solid rgba(255, 255, 255, 0.05); border-radius: 14px; padding: 12px; text-align: center; }
+        .metric-val { font-size: 22px; font-weight: 800; color: #fff; margin-top: 2px; }
+        .metric-unit { font-size: 12px; color: var(--accent-cyan); font-weight: 600; }
+        .metric-lbl { font-size: 10px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 1px; }
+        .section-label { font-size: 11px; font-weight: 700; color: var(--text-muted); letter-spacing: 1px; margin-bottom: 10px; text-transform: uppercase; }
+        select, input { width: 100%; padding: 12px; border-radius: 10px; border: 1px solid var(--card-border); background: rgba(0, 0, 0, 0.4); color: var(--text-main); font-size: 14px; margin-bottom: 10px; font-weight: bold; }
+        select option { background: #0f172a; }
+        .input-group { display: flex; gap: 8px; margin-bottom: 14px; }
+        .input-group input { margin-bottom: 0; flex: 1; }
+        .btn-save { background: var(--accent-cyan); color: #000; border: none; padding: 12px 20px; font-weight: 800; border-radius: 10px; cursor: pointer; }
+        .btn-power { width: 100%; padding: 15px; border-radius: 14px; border: none; font-size: 15px; font-weight: 800; cursor: pointer; letter-spacing: 1px; color: #fff; margin-top: 10px; }
+        .btn-power.start { background: linear-gradient(135deg, #10b981 0%, #059669 100%); box-shadow: 0 6px 18px rgba(16, 185, 129, 0.3); }
+        .btn-power.stop { background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%); box-shadow: 0 6px 18px rgba(239, 68, 68, 0.3); }
+        table { width: 100%; border-collapse: collapse; font-size: 11px; text-align: left; }
+        th { color: var(--accent-cyan); padding-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,0.1); }
+        td { padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.05); }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <div class="logo-wrapper"><div style="font-size:30px;">⚡</div></div>
+            <div class="brand-name">MAESTRO PINTU EV</div>
+            <div class="brand-sub">CONTROL CENTRALIZADO MULTI-PUNTO</div>
+            <div class="badges-row">
+                <div id="mqtt-conn" class="status-pill status-stopped">MQTT Desconectado</div>
+                <div id="srv-status" class="status-pill status-standby">Control Local</div>
+            </div>
+        </div>
+
+        <div class="card" style="border-color: var(--accent-cyan);">
+            <div class="section-label" style="color: var(--accent-cyan);">Punto de Carga a Monitorear</div>
+            <select id="cargadorSelect" onchange="cambiarCargador()">
+                <option value="1">Estación #1</option>
+                <option value="2">Estación #2</option>
+                <option value="3">Estación #3</option>
+                <option value="4">Estación #4</option>
+            </select>
+        </div>
+
+        <div class="card">
+            <div class="status-header">
+                <span id="tituloCargador" class="section-label" style="margin:0;">Estación #1</span>
+                <div id="estado-evse" class="status-pill status-standby">Buscando...</div>
+            </div>
+
+            <div class="pzem-grid">
+                <div class="metric-card"><div class="metric-lbl">Potencia</div><div class="metric-val"><span id="pot">0.00</span> <span class="metric-unit">kW</span></div></div>
+                <div class="metric-card"><div class="metric-lbl">Corriente</div><div class="metric-val"><span id="corr">0.0</span> <span class="metric-unit">A</span></div></div>
+                <div class="metric-card"><div class="metric-lbl">Voltaje Red</div><div class="metric-val"><span id="vRed">0</span> <span class="metric-unit">V</span></div></div>
+                <div class="metric-card"><div class="metric-lbl">Factor Potencia</div><div class="metric-val"><span id="pf">0.00</span> <span class="metric-unit">cos φ</span></div></div>
+                <div class="metric-card"><div class="metric-lbl">Energía Sesión</div><div class="metric-val"><span id="ene">0.00</span> <span class="metric-unit">kWh</span></div></div>
+                <div class="metric-card"><div class="metric-lbl">Energía Total</div><div class="metric-val"><span id="eneTot">0.0</span> <span class="metric-unit">kWh</span></div></div>
+                <div class="metric-card"><div class="metric-lbl">Piloto CP</div><div class="metric-val"><span id="vCp">12.0</span> <span class="metric-unit">V</span></div></div>
+                <div class="metric-card"><div class="metric-lbl">Tiempo Sesión</div><div class="metric-val"><span id="tSes">00:00</span> <span class="metric-unit" id="pzemTag">PZEM</span></div></div>
+            </div>
+
+            <div style="margin-top: 20px;">
+                <div class="section-label">Límite de Corriente (Amperios / <span id="pwm-lbl">53</span>% PWM)</div>
+                <div class="input-group">
+                    <input type="number" id="in-amps" placeholder="Ej: 32" step="1" min="6" max="48">
+                    <button onclick="setAmperaje()" class="btn-save">Fijar</button>
+                </div>
+                <div id="ctrl-action"></div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="section-label">Configuración Servidor Central (MQTT)</div>
+            <input type="text" id="srv-host" placeholder="Servidor / Host (ej. broker.pintuev.com)">
+            <input type="number" id="srv-port" placeholder="Puerto (ej. 1883)">
+            <input type="text" id="srv-user" placeholder="Usuario">
+            <input type="password" id="srv-pass" placeholder="Contraseña">
+            <button onclick="guardarServidor()" class="btn-save" style="width: 100%;">GUARDAR Y CONECTAR</button>
+        </div>
+
+        <div class="card">
+            <div class="section-label">Historial de Sesiones Globales</div>
+            <table>
+                <thead><tr><th>Cargador</th><th>Energía</th><th>Duración</th></tr></thead>
+                <tbody id="historyTable"><tr><td colspan="3" style="text-align:center; color:#94a3b8;">Sin datos</td></tr></tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        let selectedId = 1;
+        let authActual = false;
+
+        function fmtDuracion(seg) {
+            let h = Math.floor(seg / 3600);
+            let m = Math.floor((seg % 3600) / 60);
+            return (h > 0 ? h + 'h ' : '') + m + 'm';
+        }
+
+        function cambiarCargador() {
+            selectedId = document.getElementById('cargadorSelect').value;
+            document.getElementById('tituloCargador').innerText = "Estación #" + selectedId;
+            document.getElementById('in-amps').value = "";
+            updateDashboard();
+        }
+
+        function updateDashboard() {
+            fetch('/api/data?id=' + selectedId).then(r => r.json()).then(d => {
+                document.getElementById('vRed').innerText = Math.round(d.vRed);
+                document.getElementById('corr').innerText = d.corriente.toFixed(1);
+                document.getElementById('pot').innerText = (d.potencia / 1000).toFixed(2);
+                document.getElementById('pf').innerText = d.factorPotencia.toFixed(2);
+                document.getElementById('ene').innerText = d.energiaSesion.toFixed(2);
+                document.getElementById('eneTot').innerText = d.energiaTotal.toFixed(1);
+                document.getElementById('vCp').innerText = d.vPiloto.toFixed(1);
+                document.getElementById('tSes').innerText = fmtDuracion(d.tiempoSesionSeg);
+                document.getElementById('pzemTag').innerText = d.pzemOk ? "PZEM OK" : "EST";
+                document.getElementById('pwm-lbl').innerText = d.pwmReal;
+
+                let mqttPill = document.getElementById('mqtt-conn');
+                if (d.mqttConectado) {
+                    mqttPill.innerText = "MQTT ONLINE";
+                    mqttPill.className = "status-pill status-charging";
+                } else {
+                    mqttPill.innerText = "MQTT OFFLINE";
+                    mqttPill.className = "status-pill status-stopped";
+                }
+
+                let srvBadge = document.getElementById('srv-status');
+                if (d.modoControl === "SERVIDOR") {
+                    srvBadge.innerText = "SERVIDOR MANDANDO";
+                    srvBadge.className = "status-pill status-server";
+                } else {
+                    srvBadge.innerText = "CONTROL LOCAL ACTIVO";
+                    srvBadge.className = "status-pill status-standby";
+                }
+
+                let pill = document.getElementById('estado-evse');
+                if (!d.online) {
+                    pill.innerText = "OFFLINE";
+                    pill.className = "status-pill status-stopped";
+                } else if (d.estadoEvse === 2) {
+                    pill.innerText = "CARGANDO";
+                    pill.className = "status-pill status-charging";
+                } else if (d.estadoEvse === 1) {
+                    pill.innerText = "CONECTADO";
+                    pill.className = "status-pill status-standby";
+                } else {
+                    pill.innerText = "EN ESPERA";
+                    pill.className = "status-pill status-standby";
+                }
+
+                authActual = d.autorizado;
+                let actionBox = document.getElementById('ctrl-action');
+                if (authActual) {
+                    actionBox.innerHTML = '<button onclick="toggleAuth(0)" class="btn-power stop">DETENER CARGA</button>';
+                } else {
+                    actionBox.innerHTML = '<button onclick="toggleAuth(1)" class="btn-power start">INICIAR CARGA</button>';
+                }
+
+                if (document.getElementById('in-amps').value === "") {
+                    document.getElementById('in-amps').placeholder = d.amperajeCfg + " A";
+                }
+            });
+        }
+
+        function fetchHistory() {
+            fetch('/api/history').then(r => r.json()).then(data => {
+                let tbody = document.getElementById('historyTable');
+                if (data.length === 0) return;
+                let html = '';
+                data.forEach(s => {
+                    let min = Math.floor(s.duracion / 60);
+                    html += `<tr><td>#${s.cargador}</td><td style="color:var(--accent-cyan); font-weight:bold;">${s.energia.toFixed(2)} kWh</td><td>${min} min</td></tr>`;
+                });
+                tbody.innerHTML = html;
+            });
+        }
+
+        function toggleAuth(state) {
+            fetch(`/api/control?id=${selectedId}&auth=${state}`).then(() => updateDashboard());
+        }
+
+        function setAmperaje() {
+            let amps = document.getElementById('in-amps').value;
+            if (!amps || amps < 6 || amps > 48) { alert("Ingrese un amperaje válido (6A a 48A)"); return; }
+            fetch(`/api/control?id=${selectedId}&amps=${amps}`).then(() => {
+                document.getElementById('in-amps').value = "";
+                updateDashboard();
+            });
+        }
+
+        function guardarServidor() {
+            let host = document.getElementById('srv-host').value;
+            let port = document.getElementById('srv-port').value;
+            let user = document.getElementById('srv-user').value;
+            let pass = document.getElementById('srv-pass').value;
+            fetch(`/api/setServer?host=${encodeURIComponent(host)}&port=${encodeURIComponent(port)}&user=${encodeURIComponent(user)}&pass=${encodeURIComponent(pass)}`)
+            .then(() => alert("Parámetros guardados. Reiniciando maestro..."));
+        }
+
+        setInterval(updateDashboard, 1000);
+        setInterval(fetchHistory, 5000);
+        updateDashboard(); fetchHistory();
+    </script>
+</body>
+</html>
+)rawliteral";
+
+// =========================================================================
+// FUNCIONES AUXILIARES Y PUBLICACIÓN MQTT
+// =========================================================================
+
+String textoEstadoEvse(uint8_t estado, bool online) {
+  if (!online) return "OFFLINE";
+  if (estado == 2) return "CARGANDO";
+  if (estado == 1) return "CONECTADO";
+  return "EN_ESPERA";
+}
+
+void publicarTelemetriaCargadorMqtt(uint8_t id) {
+  if (!mqtt.connected() || id < 1 || id > MAX_CARGADORES) return;
+
+  DatosCargador c = cargadores[id - 1];
+  bool online = (ultimoVistoCargador[id] > 0) && (millis() - ultimoVistoCargador[id] < 3500);
+
+  #if ARDUINOJSON_VERSION_MAJOR >= 7
+    JsonDocument doc;
+  #else
+    StaticJsonDocument<512> doc;
+  #endif
+
+  doc["id"]                 = id;
+  doc["online"]             = online;
+  doc["estado_evse"]        = c.estadoEvse;
+  doc["estado_texto"]       = textoEstadoEvse(c.estadoEvse, online);
+  doc["v_piloto"]           = round(c.vPiloto * 10.0f) / 10.0f;
+  doc["v_red"]              = round(c.vRed * 10.0f) / 10.0f;
+  doc["corriente"]          = round(c.corriente * 100.0f) / 100.0f;
+  doc["potencia_w"]         = round(c.potencia * 10.0f) / 10.0f;
+  doc["factor_potencia"]    = round(c.factorPotencia * 100.0f) / 100.0f;
+  doc["energia_sesion_kwh"] = round(c.energiaSesionKwh * 1000.0) / 1000.0;
+  doc["energia_total_kwh"]  = round(c.energiaTotalKwh * 1000.0) / 1000.0;
+  doc["tiempo_sesion_seg"]  = c.tiempoSesionSeg;
+  doc["pzem_ok"]            = c.pzemOk;
+  doc["sesion_activa"]      = c.sesionActiva;
+  doc["autorizado"]         = autorizarCargador[id];
+  doc["amperaje_cfg"]       = amperiosCargador[id];
+  doc["pwm_pct"]            = pwmCargador[id];
+  doc["modo_control"]       = controlRemotoSrv[id] ? "SERVIDOR" : "LOCAL";
+
+  String payload;
+  serializeJson(doc, payload);
+
+  String topic = String(TOPIC_TEL_BASE) + String(id);
+  mqtt.publish(topic.c_str(), payload.c_str());
+}
+
+void registrarFinDeSesion(uint8_t id, float energia, uint32_t duracion) {
+  if (energia < 0.01f) return;
+
+  historialSesiones[indiceHistorial].idCargador  = id;
+  historialSesiones[indiceHistorial].energiaKwh  = energia;
+  historialSesiones[indiceHistorial].duracionSeg = duracion;
+  indiceHistorial = (indiceHistorial + 1) % 10;
+  if (totalSesionesGuardadas < 10) totalSesionesGuardadas++;
+
+  // Notificar cierre de sesión inmediatamente al Servidor MQTT
+  if (mqtt.connected()) {
+    #if ARDUINOJSON_VERSION_MAJOR >= 7
+      JsonDocument doc;
+    #else
+      StaticJsonDocument<256> doc;
+    #endif
+    doc["evento"]       = "FIN_SESION";
+    doc["id"]           = id;
+    doc["energia_kwh"]  = round(energia * 1000.0f) / 1000.0f;
+    doc["duracion_seg"] = duracion;
+
+    String payload;
+    serializeJson(doc, payload);
+    mqtt.publish(TOPIC_EVENTOS, payload.c_str());
+  }
+}
+
+uint8_t calcularPWM(float amperios) {
+  if (amperios < 6.0f) return 10;
+  if (amperios <= 51.0f) {
+    return (uint8_t)round(amperios / 0.6f); // Estándar J1772 / IEC 61851-1
+  }
+  return 85;
+}
+
+float calcularAmperiosDesdePWM(uint8_t pwmPct) {
+  if (pwmPct < 10) return 6.0f;
+  if (pwmPct > 85) pwmPct = 85;
+  return round((pwmPct * 0.6f) * 10.0f) / 10.0f;
+}
+
+void aplicarComandoACargador(uint8_t id, bool tieneAuth, bool authVal, bool tieneAmps, float ampsVal, bool tienePwm, uint8_t pwmVal, bool esServidor) {
+  if (id < 1 || id > MAX_CARGADORES) return;
+
+  if (tieneAuth) {
+    autorizarCargador[id] = authVal;
+  }
+  if (tieneAmps) {
+    float a = constrain(ampsVal, 6.0f, 48.0f);
+    amperiosCargador[id] = a;
+    pwmCargador[id]      = calcularPWM(a);
+  } else if (tienePwm) {
+    uint8_t p = constrain(pwmVal, 10, 85);
+    pwmCargador[id]      = p;
+    amperiosCargador[id] = calcularAmperiosDesdePWM(p);
+  }
+
+  controlRemotoSrv[id] = esServidor;
+}
+
+void reconectarMqtt() {
+  if (strlen(srv_host) > 0 && !mqtt.connected()) {
+    if (millis() - ultimoIntentoMqtt > 5000) {
+      ultimoIntentoMqtt = millis();
+      Serial.print("[MQTT] Conectando a ");
+      Serial.print(srv_host);
+      Serial.print("...");
+      mqtt.setServer(srv_host, atoi(srv_port));
+
+      bool conectado = false;
+      if (strlen(srv_user) > 0) conectado = mqtt.connect(CLIENT_ID, srv_user, srv_pass);
+      else conectado = mqtt.connect(CLIENT_ID);
+
+      if (conectado) {
+        Serial.println(" OK");
+        mqtt.subscribe(TOPIC_CMD_GENERAL);
+        mqtt.subscribe(TOPIC_CMD_WILDCARD);
+      } else {
+        Serial.printf(" Falla (rc=%d)\n", mqtt.state());
+      }
+    }
+  }
+}
+
+void onMqttMessage(char* topic, byte* payload, unsigned int length) {
+  #if ARDUINOJSON_VERSION_MAJOR >= 7
+    JsonDocument doc;
+  #else
+    StaticJsonDocument<384> doc;
+  #endif
+
+  DeserializationError error = deserializeJson(doc, payload, length);
+  if (error) {
+    Serial.println("[MQTT] Error parseando JSON recibido");
+    return;
+  }
+
+  String t = String(topic);
+  int targetId = -1;
+
+  // 1. Detectar ID desde tópico específico: pintuev/maestro/comandos/{id}
+  String prefix = "pintuev/maestro/comandos/";
+  if (t.startsWith(prefix)) {
+    targetId = t.substring(prefix.length()).toInt();
+  }
+
+  // 2. Permitir que target_id en el JSON tenga prioridad si está presente (0 = todos)
+  if (doc.containsKey("target_id")) {
+    targetId = doc["target_id"].as<int>();
+  } else if (doc.containsKey("id")) {
+    targetId = doc["id"].as<int>();
+  }
+
+  if (targetId < 0 || targetId > MAX_CARGADORES) return;
+
+  bool tieneAuth = doc.containsKey("authorize") || doc.containsKey("rele");
+  bool authVal   = false;
+  if (doc.containsKey("authorize")) authVal = doc["authorize"].as<bool>();
+  else if (doc.containsKey("rele")) authVal = doc["rele"].as<bool>();
+
+  bool tieneAmps = doc.containsKey("amps");
+  float ampsVal  = tieneAmps ? doc["amps"].as<float>() : 32.0f;
+
+  bool tienePwm  = doc.containsKey("pwm");
+  uint8_t pwmVal = tienePwm ? doc["pwm"].as<uint8_t>() : 53;
+
+  bool liberarLocal = (doc.containsKey("modo") && String(doc["modo"].as<const char*>()) == "LOCAL");
+
+  if (targetId == 0) {
+    // Comando broadcast desde el servidor hacia todos los cargadores (1..4)
+    for (int i = 1; i <= MAX_CARGADORES; i++) {
+      aplicarComandoACargador(i, tieneAuth, authVal, tieneAmps, ampsVal, tienePwm, pwmVal, !liberarLocal);
+      publicarTelemetriaCargadorMqtt(i);
+    }
+  } else {
+    // Comando individual a una estación específica
+    aplicarComandoACargador(targetId, tieneAuth, authVal, tieneAmps, ampsVal, tienePwm, pwmVal, !liberarLocal);
+    publicarTelemetriaCargadorMqtt(targetId);
+  }
+}
+
+// =========================================================================
+// SERVIDOR WEB API LOCAL
+// =========================================================================
+
+void manejarRaiz() { server.send_P(200, "text/html", index_html); }
+
+void manejarApiData() {
+  uint8_t idReq = 1;
+  if (server.hasArg("id")) idReq = server.arg("id").toInt();
+  if (idReq < 1 || idReq > MAX_CARGADORES) idReq = 1;
+
+  DatosCargador c = cargadores[idReq - 1];
+  bool online = (ultimoVistoCargador[idReq] > 0) && (millis() - ultimoVistoCargador[idReq] < 3500);
+
+  #if ARDUINOJSON_VERSION_MAJOR >= 7
+    JsonDocument doc;
+  #else
+    StaticJsonDocument<512> doc;
+  #endif
+
+  doc["online"]          = online;
+  doc["mqttConectado"]   = mqtt.connected();
+  doc["vPiloto"]         = c.vPiloto;
+  doc["vRed"]            = c.vRed;
+  doc["corriente"]       = c.corriente;
+  doc["potencia"]        = c.potencia;
+  doc["factorPotencia"]  = c.factorPotencia;
+  doc["energiaSesion"]   = c.energiaSesionKwh;
+  doc["energiaTotal"]    = c.energiaTotalKwh;
+  doc["tiempoSesionSeg"] = c.tiempoSesionSeg;
+  doc["pzemOk"]          = c.pzemOk;
+  doc["estadoEvse"]      = c.estadoEvse;
+  doc["modoControl"]     = controlRemotoSrv[idReq] ? "SERVIDOR" : "LOCAL";
+  doc["autorizado"]      = autorizarCargador[idReq];
+  doc["amperajeCfg"]     = amperiosCargador[idReq];
+  doc["pwmReal"]         = pwmCargador[idReq];
+
+  String jsonStr;
+  serializeJson(doc, jsonStr);
+  server.send(200, "application/json", jsonStr);
+}
+
+void manejarApiHistory() {
+  #if ARDUINOJSON_VERSION_MAJOR >= 7
+    JsonDocument doc;
+  #else
+    DynamicJsonDocument doc(1024);
+  #endif
+  JsonArray arr = doc.to<JsonArray>();
+  for (int i = 0; i < totalSesionesGuardadas; i++) {
+    int realIdx = (indiceHistorial - 1 - i + 10) % 10;
+    JsonObject obj = arr.createNestedObject();
+    obj["cargador"] = historialSesiones[realIdx].idCargador;
+    obj["energia"]  = historialSesiones[realIdx].energiaKwh;
+    obj["duracion"] = historialSesiones[realIdx].duracionSeg;
+  }
+  String jsonStr;
+  serializeJson(doc, jsonStr);
+  server.send(200, "application/json", jsonStr);
+}
+
+void manejarApiControl() {
+  uint8_t idTarget = 1;
+  if (server.hasArg("id")) idTarget = server.arg("id").toInt();
+  if (idTarget >= 1 && idTarget <= MAX_CARGADORES) {
+    bool tieneAuth = server.hasArg("auth");
+    bool authVal   = tieneAuth ? (server.arg("auth") == "1") : false;
+
+    bool tieneAmps = server.hasArg("amps");
+    float ampsVal  = tieneAmps ? server.arg("amps").toFloat() : 32.0f;
+
+    aplicarComandoACargador(idTarget, tieneAuth, authVal, tieneAmps, ampsVal, false, 0, false);
+    publicarTelemetriaCargadorMqtt(idTarget);
+  }
+  server.send(200, "text/plain", "OK");
+}
+
+void manejarSetServer() {
+  if (server.hasArg("host")) {
+    pref.begin("srv_conf", false);
+    pref.putString("host", server.arg("host"));
+    pref.putString("port", server.hasArg("port") && server.arg("port").length() > 0 ? server.arg("port") : "1883");
+    pref.putString("user", server.hasArg("user") ? server.arg("user") : "");
+    pref.putString("pass", server.hasArg("pass") ? server.arg("pass") : "");
+    pref.end();
+
+    server.send(200, "text/plain", "Guardado");
+    delay(500);
+    ESP.restart();
+  } else {
+    server.send(400, "text/plain", "Faltan datos");
+  }
+}
+
+void gestionarRecepcionUDP() {
+  int packetSize = udpRecepcion.parsePacket();
+  if (packetSize == sizeof(DatosCargador)) {
+    DatosCargador datos;
+    udpRecepcion.read((char*)&datos, sizeof(DatosCargador));
+    if (datos.idCargador >= 1 && datos.idCargador <= MAX_CARGADORES) {
+      int id = datos.idCargador;
+      ultimoVistoCargador[id] = millis();
+
+      if (sesionPreviaActiva[id] && !datos.sesionActiva) {
+        registrarFinDeSesion(id, datos.energiaSesionKwh, datos.tiempoSesionSeg);
+      }
+      sesionPreviaActiva[id] = datos.sesionActiva;
+      cargadores[id - 1] = datos;
+    }
+  }
+}
+
+// =========================================================================
+// SETUP Y LOOP PRINCIPAL
+// =========================================================================
+
+void setup() {
+  Serial.begin(115200);
+
+  pref.begin("srv_conf", false);
+  pref.getString("host", "").toCharArray(srv_host, 64);
+  pref.getString("port", "1883").toCharArray(srv_port, 6);
+  pref.getString("user", "").toCharArray(srv_user, 32);
+  pref.getString("pass", "").toCharArray(srv_pass, 32);
+  pref.end();
+
+  WiFi.setHostname("pintuev-maestro");
+  WiFi.setSleep(false);
+  WiFiManager wm;
+  if (!wm.autoConnect("PINTUEV-MAESTRO-SETUP")) ESP.restart();
+
+  if (MDNS.begin("pintuev")) MDNS.addService("http", "tcp", 80);
+  NBNS.begin("pintuev");
+
+  udpRecepcion.begin(PUERTO_UDP_TELEMETRIA);
+
+  mqtt.setBufferSize(768); // Buffer ampliado para soportar el JSON completo con FP y totales
+  mqtt.setCallback(onMqttMessage);
+
+  server.on("/", manejarRaiz);
+  server.on("/api/data", manejarApiData);
+  server.on("/api/history", manejarApiHistory);
+  server.on("/api/control", manejarApiControl);
+  server.on("/api/setServer", manejarSetServer);
+  server.begin();
+}
+
+void loop() {
+  server.handleClient();
+  gestionarRecepcionUDP();
+
+  if (WiFi.status() == WL_CONNECTED) {
+    reconectarMqtt();
+    mqtt.loop();
+
+    // Publicación escalonada por MQTT: 1 estación cada 500 ms (ciclo completo cada 2 s)
+    if (mqtt.connected() && (millis() - ultimoPubMqttMs >= 500)) {
+      ultimoPubMqttMs = millis();
+      publicarTelemetriaCargadorMqtt(indicePubCargador);
+      indicePubCargador++;
+      if (indicePubCargador > MAX_CARGADORES) indicePubCargador = 1;
+    }
+  }
+
+  // Transmitir órdenes UDP cada 100 ms a cada estación (1..4)
+  static unsigned long ultimoEnvioCmd = 0;
+  if (millis() - ultimoEnvioCmd >= 100) {
+    ultimoEnvioCmd = millis();
+
+    for (int i = 1; i <= MAX_CARGADORES; i++) {
+      ComandoMaestro cmd;
+      cmd.idCargadorTarget = i;
+      cmd.autorizarCarga   = autorizarCargador[i];
+      cmd.porcentajePWM    = pwmCargador[i];
+
+      udpEnvio.beginPacket("255.255.255.255", PUERTO_UDP_COMANDOS);
+      udpEnvio.write((uint8_t*)&cmd, sizeof(cmd));
+      udpEnvio.endPacket();
+    }
+  }
+}
