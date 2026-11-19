@@ -1,0 +1,7 @@
+# La API ve todos los conjuntos.
+user api
+topic readwrite sites/#
+
+# Cada maestro se autentica con usuario = su site_id (mqttSiteId) y SOLO
+# puede tocar sus propios tópicos. Un maestro comprometido no ve a los demás.
+pattern readwrite sites/%u/#

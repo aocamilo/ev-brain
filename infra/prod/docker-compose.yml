@@ -1,0 +1,86 @@
+# Producción (un solo VPS). Desde infra/prod/:
+#   docker compose up -d --build
+# Puertos públicos: 80/443 (Caddy) y 8883 (MQTT TLS). Postgres, la API y el
+# 1883 de Mosquitto solo existen en la red interna.
+name: ev-brain-prod
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ev
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD}
+      POSTGRES_DB: ev_brain
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ev"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mosquitto:
+    image: eclipse-mosquitto:2.0
+    restart: unless-stopped
+    ports:
+      - "8883:8883"
+    volumes:
+      - ./mosquitto:/mosquitto/config
+      - mosquitto_data:/mosquitto/data
+
+  api:
+    build:
+      context: ../..
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mosquitto:
+        condition: service_started
+    environment:
+      PORT: 3000
+      DATABASE_URL: postgresql://ev:${POSTGRES_PASSWORD}@postgres:5432/ev_brain?schema=public
+      MQTT_URL: mqtt://api:${MQTT_API_PASSWORD:?falta MQTT_API_PASSWORD}@mosquitto:1883
+      MQTT_CLIENT_ID: ev-brain-api
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?falta BETTER_AUTH_SECRET}
+      BETTER_AUTH_URL: https://${APP_HOST:?falta APP_HOST}
+      WEB_ORIGIN: https://${APP_HOST}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      AUTH_OTP_TRANSPORT: log
+      AUTH_DEV_HEADER: "false"
+      WOMPI_PUBLIC_KEY: ${WOMPI_PUBLIC_KEY:?falta WOMPI_PUBLIC_KEY}
+      WOMPI_INTEGRITY_SECRET: ${WOMPI_INTEGRITY_SECRET:?falta WOMPI_INTEGRITY_SECRET}
+      WOMPI_EVENTS_SECRET: ${WOMPI_EVENTS_SECRET:?falta WOMPI_EVENTS_SECRET}
+      WOMPI_REDIRECT_URL: ${WOMPI_REDIRECT_URL:-https://${APP_HOST}/app}
+      FIRMWARE_STORAGE_DIR: /data/firmware
+      FIRMWARE_URL_SECRET: ${FIRMWARE_URL_SECRET:?falta FIRMWARE_URL_SECRET}
+      PUBLIC_API_BASE_URL: https://${APP_HOST}
+    volumes:
+      - firmware_data:/data/firmware
+
+  caddy:
+    build:
+      context: ../..
+      dockerfile: infra/prod/web.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      APP_HOST: ${APP_HOST}
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pg_data:
+  mosquitto_data:
+  firmware_data:
+  caddy_data:
+  caddy_config:

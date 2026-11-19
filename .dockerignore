@@ -1,0 +1,12 @@
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+!**/.env.example
+apps/api/var
+firmware
+docs
+infra/prod/secrets
+infra/prod/mosquitto/passwd
+infra/prod/mosquitto/certs
+.git

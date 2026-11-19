@@ -1,0 +1,33 @@
+# APP_HOST: el dominio (o <ip-con-guiones>.sslip.io mientras no hay dominio).
+# Caddy saca y renueva solo el certificado de Let's Encrypt.
+{$APP_HOST} {
+	encode zstd gzip
+
+	# Siempre a la API: auth (incluye el callback de Google), descarga OTA
+	# de firmware y webhook de Wompi.
+	@api_always path /api/* /firmware/* /payments/*
+	handle @api_always {
+		reverse_proxy api:3000
+	}
+
+	# /admin, /me y /auth-config son rutas de la API Y (admin) de la PWA.
+	# Una navegación del navegador (Accept: text/html) recibe la PWA; los
+	# fetch() del front (Accept: */*) van a la API.
+	@api_shared {
+		path /admin /admin/* /me /me/* /auth-config
+		not header Accept *text/html*
+	}
+	handle @api_shared {
+		reverse_proxy api:3000
+	}
+
+	handle {
+		root * /srv
+		# El service worker y el index nunca se cachean: si no, la PWA
+		# instalada se queda con un build viejo.
+		@nocache path /sw.js /index.html /registerSW.js /manifest.webmanifest
+		header @nocache Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

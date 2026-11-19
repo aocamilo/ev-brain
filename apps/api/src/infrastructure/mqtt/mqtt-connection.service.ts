@@ -29,7 +29,8 @@ export class MqttConnectionService implements OnModuleInit, OnModuleDestroy {
     this.client = mqtt.connect(url, { clientId, clean: false, reconnectPeriod: 2000 });
 
     this.client.on("connect", () => {
-      this.logger.log(`conectado a ${url} como ${clientId}`);
+      // Nunca loguear la clave: MQTT_URL puede traer user:pass.
+      this.logger.log(`conectado a ${url.replace(/\/\/([^:@/]+):[^@/]*@/, "//$1:***@")} como ${clientId}`);
       // Re-suscribir en cada conexión (no solo la primera) -- mismo
       // criterio que _ResubscribingClient en el firmware.
       for (const { topic, qos } of this.subscriptions) {
