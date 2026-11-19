@@ -1,13 +1,39 @@
+import { useEffect, useRef } from "react";
+import { useSearchParams } from "react-router";
+import { toast } from "sonner";
 import { WifiOff } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { useResidentSummary } from "@/hooks/use-resident-summary";
+import { notifyTopUpResult, useVerifyTopUp } from "@/hooks/use-wallet-topup";
 import { BalanceCard } from "./balance-card";
 import { ChargeCard } from "./charge-card";
 import { SessionHistoryTable } from "./session-history-table";
 
+/**
+ * Wompi redirige a WOMPI_REDIRECT_URL?id=<transacción> al terminar el pago
+ * (métodos con redirección como PSE, o si el usuario cerró el widget antes
+ * del callback). Concilia esa transacción una sola vez y limpia la URL.
+ */
+function useTopUpReturn() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { mutateAsync: verify } = useVerifyTopUp();
+  const handled = useRef(false);
+  const transactionId = searchParams.get("id");
+
+  useEffect(() => {
+    if (!transactionId || handled.current) return;
+    handled.current = true;
+    setSearchParams({}, { replace: true });
+    verify(transactionId)
+      .then(notifyTopUpResult)
+      .catch(() => toast.error("No pudimos confirmar el pago. Si fue aprobado, tu saldo se actualizará en unos minutos."));
+  }, [transactionId, verify, setSearchParams]);
+}
+
 export function ResidentDashboard() {
+  useTopUpReturn();
   const { data: summary, isLoading, isError } = useResidentSummary();
 
   if (isLoading) {

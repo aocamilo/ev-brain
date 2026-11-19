@@ -1,12 +1,11 @@
 import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useInitiateTopUp } from "@/hooks/use-wallet-topup";
+import { notifyTopUpResult, useInitiateTopUp, useVerifyTopUp } from "@/hooks/use-wallet-topup";
 import { ApiError } from "@/lib/api-client";
 
 declare global {
@@ -17,8 +16,8 @@ declare global {
       reference: string;
       publicKey: string;
       signature: { integrity: string };
-      redirectUrl: string;
-    }) => { open: (callback: (result: { transaction: { status: string } }) => void) => void };
+      redirectUrl?: string;
+    }) => { open: (callback: (result: { transaction: { id: string; status: string } }) => void) => void };
   }
 }
 
@@ -29,7 +28,7 @@ export function TopUpDialog() {
   const [open, setOpen] = useState(false);
   const [amount, setAmount] = useState(String(MIN_AMOUNT_COP));
   const initiateTopUp = useInitiateTopUp();
-  const queryClient = useQueryClient();
+  const verifyTopUp = useVerifyTopUp();
 
   async function handleConfirm() {
     const amountCents = Math.round(Number(amount) * 100);
@@ -48,15 +47,15 @@ export function TopUpDialog() {
         reference: checkout.reference,
         publicKey: checkout.publicKey,
         signature: { integrity: checkout.signature },
-        redirectUrl: checkout.redirectUrl,
+        ...(checkout.redirectUrl ? { redirectUrl: checkout.redirectUrl } : {}),
       });
       widget.open((result) => {
-        if (result.transaction.status === "APPROVED") {
-          queryClient.invalidateQueries({ queryKey: ["resident-summary"] });
-          toast.success("Pago recibido. Tu saldo se actualizará en unos segundos.");
-        } else {
-          toast.error("El pago no se completó.");
-        }
+        // El estado que reporta el widget no se usa para nada: la API le
+        // pregunta a Wompi y es la única que acredita saldo.
+        verifyTopUp
+          .mutateAsync(result.transaction.id)
+          .then(notifyTopUpResult)
+          .catch(() => toast.error("No pudimos confirmar el pago. Si fue aprobado, tu saldo se actualizará en unos minutos."));
       });
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "No se pudo iniciar la recarga.");

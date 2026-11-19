@@ -9,6 +9,18 @@ export interface SettleChargingSessionInput {
   chargerId: number;
   totalEnergyWh: number;
   endReason?: string;
+  /** session_id de la central (firmware v2). Ausente o "0" = central sin session_id. */
+  centralSessionId?: string;
+}
+
+export interface RecordSessionStartedInput {
+  mqttSiteId: string;
+  chargerId: number;
+  centralSessionId: string;
+}
+
+function normalizeCentralSessionId(id: string | undefined): string | undefined {
+  return id && id !== "0" ? id : undefined;
 }
 
 /**
@@ -17,6 +29,13 @@ export interface SettleChargingSessionInput {
  * `reason` (de ahí el default "unknown"). Idempotente: si no hay sesión
  * abierta con esa clave, no hace nada — cubre tanto un evento huérfano como
  * una reentrega QoS 1 de un evento ya liquidado, indistinguibles desde acá.
+ *
+ * Con firmware v2 (firmware/pintuev-arduino) el evento trae session_id: un
+ * "finished" reenviado tras una reconexión podría llegar cuando el residente
+ * ya abrió OTRA sesión en el mismo cargador, y la clave (site, charger) sola
+ * la liquidaría con la energía de la anterior. Por eso: se descarta si ese
+ * session_id ya se liquidó, o si la sesión abierta está ligada (por
+ * "started") a otro session_id.
  */
 export class SettleChargingSessionUseCase {
   constructor(
@@ -30,8 +49,19 @@ export class SettleChargingSessionUseCase {
     const site = await this.siteRepo.findByMqttSiteId(input.mqttSiteId);
     if (!site) return;
 
+    const centralSessionId = normalizeCentralSessionId(input.centralSessionId);
+    if (
+      centralSessionId &&
+      (await this.sessionRepo.existsClosedWithCentralSessionId(site.id, input.chargerId, centralSessionId))
+    ) {
+      return; // duplicado de una sesión ya liquidada
+    }
+
     const session = await this.sessionRepo.findOpenByKey(site.id, input.chargerId);
     if (!session) return;
+    if (centralSessionId && session.centralSessionId && session.centralSessionId !== centralSessionId) {
+      return; // finished atrasado de otra sesión de la central
+    }
 
     const user = await this.userRepo.findById(session.userId);
     const availableBalanceCents = user?.balanceCents ?? 0;
@@ -49,6 +79,16 @@ export class SettleChargingSessionUseCase {
       totalEnergyWh: input.totalEnergyWh,
       costCents,
       endReason: input.endReason ?? "unknown",
+      ...(centralSessionId ? { centralSessionId } : {}),
     });
+  }
+
+  /** sessions/events {event:"started", session_id}: liga la sesión abierta al id de la central. */
+  async recordStarted(input: RecordSessionStartedInput): Promise<void> {
+    const centralSessionId = normalizeCentralSessionId(input.centralSessionId);
+    if (!centralSessionId) return;
+    const site = await this.siteRepo.findByMqttSiteId(input.mqttSiteId);
+    if (!site) return;
+    await this.sessionRepo.bindCentralSessionId(site.id, input.chargerId, centralSessionId);
   }
 }

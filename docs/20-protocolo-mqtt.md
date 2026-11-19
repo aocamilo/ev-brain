@@ -17,11 +17,15 @@ sites/{site_id}/central/telemetry/batch
 sites/{site_id}/central/sessions/events
 sites/{site_id}/central/substation
 sites/{site_id}/central/alarms
+sites/{site_id}/central/inventory            (retained)
+sites/{site_id}/central/telemetry/detail
+sites/{site_id}/central/ota/status
 
 sites/{site_id}/server/auth/request
 sites/{site_id}/server/auth/response
 sites/{site_id}/server/commands/stop
 sites/{site_id}/server/config/update
+sites/{site_id}/server/ota/command
 ```
 
 `{site_id}` es el UUID del conjunto. Los permisos del broker (ACL) restringen a cada central a publicar/suscribirse únicamente bajo su propio `site_id`.
@@ -35,6 +39,8 @@ Publicado al conectar (`online`) y como **Last Will** (`offline`) si la conexió
 ```json
 { "state": "online", "fw_version": "1.0.0", "uptime_s": 12345 }
 ```
+
+El backend persiste `fw_version` en `Site.centralFwVersion` cuando viene (el LWT `offline` no lo trae y no lo pisa).
 
 ### `sites/{site_id}/central/config` (servidor → central, retained, QoS 1)
 
@@ -82,6 +88,13 @@ Eventos discretos de sesión: inicio, fin, suspensión, motivo de fin. Usado par
 { "charger_id": 12, "event": "finished", "total_energy_wh": 5230, "reason": "user_stopped" }
 ```
 
+`event` puede ser también `"plugged"`, `"unplugged"` o `"started"`. **Solo `"finished"` liquida la sesión** (`SettleChargingSessionUseCase`); `plugged`/`unplugged` solo se registran en log.
+
+La central v2 (`firmware/pintuev-arduino`) agrega `"session_id"` (u32 que asigna ella) a `started` y `finished`. El backend lo usa para no liquidar la sesión equivocada:
+- `started` con `session_id` liga ese id a la sesión abierta del cargador (`ChargingSession.centralSessionId`), si todavía no tenía uno.
+- `finished` se descarta si ese `session_id` ya se liquidó (duplicado tras reconexión) o si la sesión abierta está ligada a otro `session_id` (evento atrasado).
+- Sin `session_id`, o con `0`, se mantiene el comportamiento anterior: clave `(site, charger_id)`.
+
 ### `sites/{site_id}/server/commands/stop` (servidor → central, QoS 1)
 
 Parada remota de un cargador específico (punto 6).
@@ -94,6 +107,65 @@ Parada remota de un cargador específico (punto 6).
 
 Reenvío de lo recibido de la sub estación (punto 7), sin transformar.
 
+### `sites/{site_id}/central/inventory` (central → servidor, retained, QoS 1)
+
+Foto completa de la central y del bus ESP-NOW. Retained: la API la recibe al (re)conectarse sin esperar al próximo envío.
+
+```json
+{
+  "central_fw_version": "2.0.0",
+  "chargers": [
+    { "charger_id": 1, "online": true, "fw_version": "2.0.0", "state": "standby", "mode": "slave", "ip": "192.168.1.20" }
+  ]
+}
+```
+
+`state` ∈ `standby | connected | charging | fault`, `mode` ∈ `slave | autonomous`. El backend actualiza `fwVersion/online/lastState/mode/lastSeenAt` **solo de cargadores ya registrados** (nunca da de alta desde MQTT); un cargador registrado que no aparece en la lista queda `online: false`. `lastSeenAt` solo avanza cuando el cargador viene `online: true`. `ip` se acepta pero no se persiste.
+
+### `sites/{site_id}/central/telemetry/detail` (central → servidor, QoS 0)
+
+Lectura detallada de un cargador (un mensaje por cargador), para diagnóstico en vivo en el panel de admin.
+
+```json
+{
+  "charger_id": 2, "state": "charging", "pilot_v": 6.1, "grid_v": 228.4, "current_a": 15.9, "power_w": 3620, "pf": 0.99,
+  "applied_current_a": 16, "energy_total_wh": 120000, "session_id": 17, "session_energy_wh": 1500, "session_seconds": 900,
+  "flags": { "relay": true }, "mode": "slave", "fw_version": "2.0.0"
+}
+```
+
+**No se persiste**: la API guarda en memoria solo la última lectura por (sitio, cargador) (`ChargerTelemetryDetailService`) y la expone en `GET /admin/sites/:siteId/devices`. La historia de consumo sigue siendo `telemetry/batch`.
+
+### `sites/{site_id}/server/ota/command` (servidor → central, QoS 1, NO retained)
+
+Orden de actualización de firmware (ver flujo en [70-operacion-y-despliegue.md](./70-operacion-y-despliegue.md#actualización-remota-de-firmware-ota)).
+
+```json
+{
+  "ota_id": 42, "target": "charger", "charger_id": 2, "version": "2.0.1",
+  "url": "http://192.168.1.10:3000/firmware/releases/<id>/binary?exp=<unix>&sig=<hex>",
+  "sha256": "<64 hex>", "size": 123456
+}
+```
+
+- `target`: `"central"` o `"charger"`. `charger_id` solo para `charger`; `0` (o ausente) = **todos los cargadores del sitio**.
+- `url`: link firmado (HMAC-SHA256) con vencimiento ~1 h; no requiere sesión. Responde `application/octet-stream` con `Content-Length` exacto.
+- `sha256` y `size` los calcula el servidor al subir el binario: el dispositivo debe verificarlos antes de marcar la partición como booteable.
+- No retained: un comando retenido se re-ejecutaría en cada reconexión de la central.
+
+### `sites/{site_id}/central/ota/status` (central → servidor, QoS 1)
+
+Progreso/resultado de una OTA, por dispositivo.
+
+```json
+{ "ota_id": 42, "target": "charger", "charger_id": 2, "state": "downloading", "progress_pct": 40, "error_code": 0, "version": "2.0.0" }
+```
+
+- `state` ∈ `downloading | success | failed | rejected_busy`. `charger_id` es `null` para la central.
+- `version` es la versión que el dispositivo reporta en ese momento (tras `success`, la nueva).
+- El backend lo resuelve por `(ota_id, charger_id)`: para un despliegue a todos los cargadores hay una fila por cargador compartiendo el mismo `ota_id`. Un reporte con `charger_id` nulo/0 aplica a todas las filas de ese `ota_id` (p. ej. `rejected_busy` del lote completo). `ota_id` desconocido o de otro sitio se ignora.
+- Idempotente frente a reentregas QoS 1; un `downloading` que llega tarde nunca pisa un estado terminal.
+
 ## QoS y garantías por tipo de mensaje
 
 | Mensaje | QoS | Retained | Justificación |
@@ -105,6 +177,10 @@ Reenvío de lo recibido de la sub estación (punto 7), sin transformar.
 | `sessions/events` | 1 | No | Determina facturación e histórico. |
 | `telemetry/batch` | 0 | No | Alta frecuencia, la pérdida ocasional es aceptable y se autocorrige con el siguiente lote. |
 | `substation`, `alarms` | 1 | No | Las alarmas no se pueden perder. |
+| `inventory` | 1 | Sí | La API debe conocer versiones/estado de los dispositivos apenas se conecta. |
+| `telemetry/detail` | 0 | No | Diagnóstico en vivo; solo importa la última lectura. |
+| `ota/command` | 1 | No | Debe llegar, pero nunca re-ejecutarse al reconectar. |
+| `ota/status` | 1 | No | El resultado de una actualización no se puede perder; el backend es idempotente. |
 
 ## Reconexión
 

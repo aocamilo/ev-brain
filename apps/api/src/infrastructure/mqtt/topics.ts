@@ -10,9 +10,13 @@ export type TopicKind =
   | "central_telemetry_batch"
   | "central_substation"
   | "central_alarms"
+  | "central_ota_status"
+  | "central_inventory"
+  | "central_telemetry_detail"
   | "server_auth_request"
   | "server_auth_response"
-  | "server_commands_stop";
+  | "server_commands_stop"
+  | "server_ota_command";
 
 const TEMPLATES: Record<TopicKind, string> = {
   central_status: "sites/{site_id}/central/status",
@@ -21,10 +25,19 @@ const TEMPLATES: Record<TopicKind, string> = {
   central_telemetry_batch: "sites/{site_id}/central/telemetry/batch",
   central_substation: "sites/{site_id}/central/substation",
   central_alarms: "sites/{site_id}/central/alarms",
+  central_ota_status: "sites/{site_id}/central/ota/status",
+  central_inventory: "sites/{site_id}/central/inventory",
+  central_telemetry_detail: "sites/{site_id}/central/telemetry/detail",
   server_auth_request: "sites/{site_id}/server/auth/request",
   server_auth_response: "sites/{site_id}/server/auth/response",
   server_commands_stop: "sites/{site_id}/server/commands/stop",
+  server_ota_command: "sites/{site_id}/server/ota/command",
 };
+
+/** Patrón de suscripción con wildcard de sitio, p. ej. "sites/+/central/ota/status". */
+export function topicPattern(kind: TopicKind): string {
+  return TEMPLATES[kind].replace("{site_id}", "+");
+}
 
 export function buildTopic(kind: TopicKind, mqttSiteId: string): string {
   return TEMPLATES[kind].replace("{site_id}", mqttSiteId);

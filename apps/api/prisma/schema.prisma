@@ -26,6 +26,9 @@ model Site {
   pricePerKwhCents        Int
   centralStatus           String    @default("unknown")
   centralLastSeenAt       DateTime?
+  // Versión de firmware reportada por la central (central/status e
+  // central/inventory) -- null hasta el primer reporte.
+  centralFwVersion        String?
   createdAt               DateTime  @default(now())
   updatedAt               DateTime  @updatedAt
 
@@ -33,6 +36,7 @@ model Site {
   chargers          Charger[]
   chargingSessions  ChargingSession[]
   telemetrySamples  TelemetrySample[]
+  otaDeployments    OtaDeployment[]
 }
 
 model User {
@@ -126,6 +130,16 @@ model Charger {
   deviceUid    String?
   maxCurrentMa Int
   status       String   @default("enabled")
+  // --- Inventario reportado por la central (central/inventory, retained).
+  // Solo se actualizan cargadores ya registrados; nunca se crean filas
+  // desde MQTT. ---
+  fwVersion    String?
+  lastSeenAt   DateTime?
+  online       Boolean  @default(false)
+  // "standby" | "connected" | "charging" | "fault"
+  lastState    String?
+  // "slave" | "autonomous"
+  mode         String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -157,6 +171,10 @@ model ChargingSession {
   // mucho una sesión abierta por cargador" a nivel de base de datos, y hace
   // la liquidación idempotente frente a reentregas QoS 1.
   openKey           String?   @unique
+  // session_id (u32, en decimal) que asigna la central v2. Permite descartar
+  // un "finished" duplicado/atrasado que si no liquidaría la sesión siguiente
+  // del mismo cargador (ver settle-charging-session.use-case.ts).
+  centralSessionId  String?
 
   site              Site               @relation(fields: [siteId], references: [id])
   chargerRef        Charger            @relation(fields: [chargerRefId], references: [id])
@@ -164,6 +182,7 @@ model ChargingSession {
   walletTransaction WalletTransaction?
 
   @@index([siteId, chargerId])
+  @@index([siteId, chargerId, centralSessionId])
 }
 
 model WalletTransaction {
@@ -204,4 +223,61 @@ model TelemetrySample {
   site Site @relation(fields: [siteId], references: [id])
 
   @@index([siteId, chargerId, recordedAt])
+}
+
+// --- Actualización remota de firmware (OTA), ver docs/20-protocolo-mqtt.md
+// y docs/70-operacion-y-despliegue.md. ---
+
+enum FirmwareTarget {
+  central
+  charger
+}
+
+model FirmwareRelease {
+  id          String         @id @default(uuid())
+  target      FirmwareTarget
+  version     String
+  // sha256 en hex (64 chars), calculado en el servidor al subir.
+  sha256      String
+  sizeBytes   Int
+  // Ruta relativa dentro de FIRMWARE_STORAGE_DIR (o key de S3 a futuro) --
+  // el binario nunca vive en la base de datos.
+  storagePath String
+  notes       String?
+  createdAt   DateTime       @default(now())
+
+  deployments OtaDeployment[]
+
+  @@unique([target, version])
+}
+
+model OtaDeployment {
+  // Este id ES el ota_id del protocolo MQTT: autoincremental a propósito,
+  // para que la central lo maneje como entero.
+  id              Int            @id @default(autoincrement())
+  // El ota_id que viaja por MQTT. Para un despliegue a un solo dispositivo
+  // es igual a id. Para "todos los cargadores del sitio" (charger_id 0 en
+  // el comando) se crea una fila por cargador y TODAS comparten el otaId
+  // de la primera: se publica un único comando y los reportes de estado se
+  // resuelven por (otaId, chargerId).
+  otaId           Int
+  siteId          String
+  releaseId       String
+  target          FirmwareTarget
+  // Una fila por dispositivo destino: null para la central, el u16 del
+  // cargador para target charger.
+  chargerId       Int?
+  // "pending" | "downloading" | "success" | "failed" | "rejected_busy"
+  state           String         @default("pending")
+  progressPct     Int            @default(0)
+  errorCode       Int            @default(0)
+  reportedVersion String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  site    Site            @relation(fields: [siteId], references: [id])
+  release FirmwareRelease @relation(fields: [releaseId], references: [id])
+
+  @@index([siteId, createdAt])
+  @@index([otaId])
 }

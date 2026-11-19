@@ -38,4 +38,8 @@ export class SitePrismaRepository implements SiteRepository {
       throw err;
     }
   }
+
+  async updateCentralFwVersion(siteId: string, fwVersion: string): Promise<void> {
+    await this.prisma.site.update({ where: { id: siteId }, data: { centralFwVersion: fwVersion } });
+  }
 }

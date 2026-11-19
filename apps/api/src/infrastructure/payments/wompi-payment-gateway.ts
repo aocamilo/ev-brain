@@ -41,8 +41,43 @@ interface WompiWebhookPayload {
   signature: { properties: string[]; checksum: string };
 }
 
+const FETCH_TIMEOUT_MS = 10_000;
+
+// El WAF de checkout.wompi.co responde 403 a cualquier checkout cuyo
+// redirect-url apunte a localhost o a una IP privada (LAN), y el widget se queda en el
+// spinner para siempre. En desarrollo se omite: el callback del widget
+// alcanza para conciliar el pago sin redirección.
+function isLocalUrl(url: string): boolean {
+  try {
+    const { hostname } = new URL(url);
+    return hostname === "localhost" || hostname.endsWith(".localhost") || hostname === "[::1]" || /^(127|10)\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\./.test(hostname);
+  } catch {
+    return true;
+  }
+}
+
 export class WompiPaymentGateway implements PaymentGatewayPort {
   constructor(private readonly config: WompiConfig) {}
+
+  async fetchTransaction(providerTransactionId: string): Promise<WebhookResult | null> {
+    // GET /transactions/:id es público en Wompi (no requiere llave privada).
+    const url = `${this.config.apiBaseUrl}/transactions/${encodeURIComponent(providerTransactionId)}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`Wompi GET /transactions responded ${res.status}`);
+
+    const body = (await res.json()) as { data?: { id?: string; status?: string; amount_in_cents?: number; reference?: string; currency?: string } };
+    const transaction = body.data;
+    if (!transaction?.id || !transaction.reference || typeof transaction.amount_in_cents !== "number" || !transaction.status) return null;
+    if (transaction.currency !== CURRENCY) return null;
+
+    return {
+      reference: transaction.reference,
+      status: statusFromWompi(transaction.status),
+      providerTransactionId: transaction.id,
+      amountCents: transaction.amount_in_cents,
+    };
+  }
 
   buildCheckout(input: { reference: string; amountCents: number; redirectUrl: string }): CheckoutParams {
     const signature = sha256Hex(`${input.reference}${input.amountCents}${CURRENCY}${this.config.integritySecret}`);
@@ -52,7 +87,7 @@ export class WompiPaymentGateway implements PaymentGatewayPort {
       currency: CURRENCY,
       reference: input.reference,
       signature,
-      redirectUrl: input.redirectUrl,
+      ...(isLocalUrl(input.redirectUrl) ? {} : { redirectUrl: input.redirectUrl }),
     };
   }
 

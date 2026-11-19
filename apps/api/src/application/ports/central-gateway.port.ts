@@ -23,8 +23,23 @@ export interface StopCommandPayload {
   reason: string;
 }
 
+/**
+ * sites/{site}/server/ota/command -- charger_id solo para target "charger";
+ * 0 = todos los cargadores del sitio.
+ */
+export interface OtaCommandPayload {
+  ota_id: number;
+  target: "central" | "charger";
+  charger_id?: number;
+  version: string;
+  url: string;
+  sha256: string;
+  size: number;
+}
+
 export interface CentralGatewayPort {
   publishAuthResponse(mqttSiteId: string, payload: AuthResponsePayload): Promise<void>;
   publishSiteConfig(mqttSiteId: string, payload: SiteConfigPayload): Promise<void>;
   publishStopCommand(mqttSiteId: string, payload: StopCommandPayload): Promise<void>;
+  publishOtaCommand(mqttSiteId: string, payload: OtaCommandPayload): Promise<void>;
 }

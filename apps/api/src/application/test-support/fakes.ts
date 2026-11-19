@@ -8,12 +8,31 @@ import { ClockPort } from "../ports/clock.port";
 import {
   AuthResponsePayload,
   CentralGatewayPort,
+  OtaCommandPayload,
   SiteConfigPayload,
   StopCommandPayload,
 } from "../ports/central-gateway.port";
 import { SiteConfigPatch, SiteRecord, SiteRepository } from "../ports/site.repository";
 import { UserRecord, UserRepository } from "../ports/user.repository";
 import { ChargerPatch, ChargerRecord, ChargerRepository, CreateChargerInput, CreateChargerResult } from "../ports/charger.repository";
+import { ChargerDeviceRecord, ChargerInventoryPatch } from "../ports/charger.repository";
+import {
+  CreateFirmwareReleaseInput,
+  CreateFirmwareReleaseResult,
+  FirmwareReleaseRecord,
+  FirmwareReleaseRepository,
+} from "../ports/firmware-release.repository";
+import {
+  CreateOtaDeploymentsInput,
+  OtaDeploymentRecord,
+  OtaDeploymentRepository,
+  OtaDeploymentWithRelease,
+  OtaStatePatch,
+} from "../ports/ota-deployment.repository";
+import { FirmwareStoragePort } from "../ports/firmware-storage.port";
+import { FirmwareUrlSignerPort } from "../ports/firmware-url-signer.port";
+import { FirmwareTarget } from "../../domain/firmware/firmware-release";
+import { Readable } from "stream";
 import {
   ChargingSessionRecord,
   ChargingSessionRepository,
@@ -25,7 +44,7 @@ import {
 } from "../ports/charging-session.repository";
 import { LatestTelemetry, TelemetryReading, TelemetryRepository } from "../ports/telemetry.repository";
 import { CheckoutParams, PaymentGatewayPort, WebhookResult } from "../ports/payment-gateway.port";
-import { ConfirmTopUpResult, WalletTransactionRepository } from "../ports/wallet-transaction.repository";
+import { ConfirmTopUpResult, TopUpRecord, WalletTransactionRepository } from "../ports/wallet-transaction.repository";
 
 export class FakeClock implements ClockPort {
   constructor(private current: Date = new Date("2026-01-01T00:00:00.000Z")) {}
@@ -54,6 +73,12 @@ export class FakeCentralGateway implements CentralGatewayPort {
 
   async publishStopCommand(mqttSiteId: string, payload: StopCommandPayload): Promise<void> {
     this.stopCommands.push({ mqttSiteId, payload });
+  }
+
+  otaCommands: Array<{ mqttSiteId: string; payload: OtaCommandPayload }> = [];
+
+  async publishOtaCommand(mqttSiteId: string, payload: OtaCommandPayload): Promise<void> {
+    this.otaCommands.push({ mqttSiteId, payload });
   }
 }
 
@@ -89,6 +114,14 @@ export class FakeSiteRepository implements SiteRepository {
     const updated = { ...site, ...patch };
     this.sites.set(siteId, updated);
     return updated;
+  }
+
+  fwVersionUpdates: Array<{ siteId: string; fwVersion: string }> = [];
+
+  async updateCentralFwVersion(siteId: string, fwVersion: string): Promise<void> {
+    this.fwVersionUpdates.push({ siteId, fwVersion });
+    const site = this.sites.get(siteId);
+    if (site) this.sites.set(siteId, { ...site, centralFwVersion: fwVersion });
   }
 }
 
@@ -149,6 +182,33 @@ export class FakeChargerRepository implements ChargerRepository {
     this.chargers.push(charger);
     return { ok: true, charger };
   }
+
+  /** Inventario reportado por cargador, por "{siteId}:{chargerId}". */
+  inventory = new Map<string, ChargerInventoryPatch>();
+
+  async findDevicesBySite(siteId: string): Promise<ChargerDeviceRecord[]> {
+    return this.chargers
+      .filter((c) => c.siteId === siteId)
+      .map((c) => {
+        const inv = this.inventory.get(`${c.siteId}:${c.chargerId}`);
+        return {
+          ...c,
+          fwVersion: inv?.fwVersion ?? null,
+          online: inv?.online ?? false,
+          lastState: inv?.lastState ?? null,
+          mode: inv?.mode ?? null,
+          lastSeenAt: inv?.lastSeenAt ?? null,
+        };
+      });
+  }
+
+  async updateInventory(siteId: string, chargerId: number, patch: ChargerInventoryPatch): Promise<boolean> {
+    const exists = this.chargers.some((c) => c.siteId === siteId && c.chargerId === chargerId);
+    if (!exists) return false;
+    const key = `${siteId}:${chargerId}`;
+    this.inventory.set(key, { ...this.inventory.get(key), ...patch });
+    return true;
+  }
 }
 
 export class FakeChargingSessionRepository implements ChargingSessionRepository {
@@ -158,6 +218,16 @@ export class FakeChargingSessionRepository implements ChargingSessionRepository 
   private nextId = 1;
   private now: () => Date = () => new Date();
   settledSessions: SettleInput[] = [];
+  private closedCentralIds = new Set<string>();
+
+  async bindCentralSessionId(siteId: string, chargerId: number, centralSessionId: string): Promise<void> {
+    const session = this.openByKey.get(`${siteId}:${chargerId}`);
+    if (session && !session.centralSessionId) session.centralSessionId = centralSessionId;
+  }
+
+  async existsClosedWithCentralSessionId(siteId: string, chargerId: number, centralSessionId: string): Promise<boolean> {
+    return this.closedCentralIds.has(`${siteId}:${chargerId}:${centralSessionId}`);
+  }
 
   setClock(now: () => Date) {
     this.now = now;
@@ -204,6 +274,7 @@ export class FakeChargingSessionRepository implements ChargingSessionRepository 
     this.openByKey.delete(key);
     this.userByOpenSessionId.delete(key);
     this.settledSessions.push(input);
+    if (input.centralSessionId) this.closedCentralIds.add(`${key}:${input.centralSessionId}`);
 
     const closed: ClosedSessionRecord = {
       id: session.id,
@@ -279,6 +350,13 @@ export class FakePaymentGateway implements PaymentGatewayPort {
   parseWebhookEvent(_rawBody: string, _headers: Record<string, string>): WebhookResult | null {
     return this.nextWebhookResult;
   }
+
+  /** Transacciones que la pasarela "conoce", por id -- las que no estén acá devuelven null. */
+  transactions = new Map<string, WebhookResult>();
+
+  async fetchTransaction(providerTransactionId: string): Promise<WebhookResult | null> {
+    return this.transactions.get(providerTransactionId) ?? null;
+  }
 }
 
 export class FakeWalletTransactionRepository implements WalletTransactionRepository {
@@ -286,6 +364,11 @@ export class FakeWalletTransactionRepository implements WalletTransactionReposit
 
   async createPendingTopUp(input: { userId: string; amountCents: number; providerReference: string }): Promise<void> {
     this.pending.set(input.providerReference, { userId: input.userId, amountCents: input.amountCents, status: "pending" });
+  }
+
+  async findTopUp(providerReference: string): Promise<TopUpRecord | null> {
+    const record = this.pending.get(providerReference);
+    return record ? { ...record } : null;
   }
 
   async confirmTopUp(providerReference: string): Promise<ConfirmTopUpResult> {
@@ -299,5 +382,123 @@ export class FakeWalletTransactionRepository implements WalletTransactionReposit
   async markFailed(providerReference: string): Promise<void> {
     const record = this.pending.get(providerReference);
     if (record) record.status = "failed";
+  }
+}
+
+export class FakeFirmwareReleaseRepository implements FirmwareReleaseRepository {
+  private releases: FirmwareReleaseRecord[] = [];
+  private now: () => Date = () => new Date();
+
+  setClock(now: () => Date) {
+    this.now = now;
+  }
+
+  seed(release: FirmwareReleaseRecord) {
+    this.releases.push(release);
+  }
+
+  async create(input: CreateFirmwareReleaseInput): Promise<CreateFirmwareReleaseResult> {
+    if (this.releases.some((r) => r.target === input.target && r.version === input.version)) {
+      return { ok: false, reason: "already_exists" };
+    }
+    const release: FirmwareReleaseRecord = { id: `release-${this.releases.length + 1}`, createdAt: this.now(), ...input };
+    this.releases.push(release);
+    return { ok: true, release };
+  }
+
+  async findById(id: string): Promise<FirmwareReleaseRecord | null> {
+    return this.releases.find((r) => r.id === id) ?? null;
+  }
+
+  async findByTargetAndVersion(target: FirmwareTarget, version: string): Promise<FirmwareReleaseRecord | null> {
+    return this.releases.find((r) => r.target === target && r.version === version) ?? null;
+  }
+
+  async findAll(): Promise<FirmwareReleaseRecord[]> {
+    return this.releases.slice().sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  }
+}
+
+export class FakeOtaDeploymentRepository implements OtaDeploymentRepository {
+  rows: OtaDeploymentRecord[] = [];
+  private nextId = 1;
+  private now: () => Date = () => new Date();
+  /** Versión por releaseId, para listBySite. */
+  releaseVersions = new Map<string, string>();
+
+  setClock(now: () => Date) {
+    this.now = now;
+  }
+
+  async createBatch(input: CreateOtaDeploymentsInput): Promise<OtaDeploymentRecord[]> {
+    const otaId = this.nextId;
+    const created = input.chargerIds.map((chargerId) => {
+      const row: OtaDeploymentRecord = {
+        id: this.nextId++,
+        otaId,
+        siteId: input.siteId,
+        releaseId: input.releaseId,
+        target: input.target,
+        chargerId,
+        state: "pending",
+        progressPct: 0,
+        errorCode: 0,
+        reportedVersion: null,
+        createdAt: this.now(),
+        updatedAt: this.now(),
+      };
+      return row;
+    });
+    this.rows.push(...created);
+    return created.map((r) => ({ ...r }));
+  }
+
+  async findByOtaId(otaId: number): Promise<OtaDeploymentRecord[]> {
+    return this.rows.filter((r) => r.otaId === otaId).map((r) => ({ ...r }));
+  }
+
+  async updateState(id: number, patch: OtaStatePatch): Promise<void> {
+    const row = this.rows.find((r) => r.id === id);
+    if (row) Object.assign(row, patch, { updatedAt: this.now() });
+  }
+
+  async listBySite(siteId: string, limit: number): Promise<OtaDeploymentWithRelease[]> {
+    return this.rows
+      .filter((r) => r.siteId === siteId)
+      .sort((a, b) => b.id - a.id)
+      .slice(0, limit)
+      .map((r) => ({ ...r, releaseVersion: this.releaseVersions.get(r.releaseId) ?? "?" }));
+  }
+}
+
+export class FakeFirmwareStorage implements FirmwareStoragePort {
+  files = new Map<string, Uint8Array>();
+
+  async save(key: string, bytes: Uint8Array): Promise<string> {
+    this.files.set(key, bytes);
+    return key;
+  }
+
+  async openReadStream(storagePath: string): Promise<NodeJS.ReadableStream | null> {
+    const bytes = this.files.get(storagePath);
+    return bytes ? Readable.from([Buffer.from(bytes)]) : null;
+  }
+
+  async remove(storagePath: string): Promise<void> {
+    this.files.delete(storagePath);
+  }
+}
+
+/** Firma "de juguete" legible en los asserts: sig = "sig-{releaseId}-{exp}". */
+export class FakeFirmwareUrlSigner implements FirmwareUrlSignerPort {
+  sign(releaseId: string, expiresAt: Date): string {
+    const exp = Math.floor(expiresAt.getTime() / 1000);
+    return `http://api.test/firmware/releases/${releaseId}/binary?exp=${exp}&sig=sig-${releaseId}-${exp}`;
+  }
+
+  verify(releaseId: string, exp: number, sig: string, now: Date): "ok" | "expired" | "invalid_signature" {
+    if (sig !== `sig-${releaseId}-${exp}`) return "invalid_signature";
+    if (exp * 1000 <= now.getTime()) return "expired";
+    return "ok";
   }
 }

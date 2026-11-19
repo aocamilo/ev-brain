@@ -2,3 +2,5 @@ node_modules/
 dist/
 .env
 *.log
+# Binarios de firmware subidos para OTA (FIRMWARE_STORAGE_DIR por defecto).
+apps/api/var/

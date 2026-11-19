@@ -1,4 +1,6 @@
-import { Activity, Gauge, Plug, WifiOff } from "lucide-react";
+import { Activity, Cpu, Gauge, Plug, WifiOff } from "lucide-react";
+import { Link } from "react-router";
+import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
@@ -73,6 +75,23 @@ export function AdminDashboard() {
       </Card>
 
       <SiteConfigForm />
+
+      <Card className="animate-in fade-in slide-in-from-bottom-1 duration-300 delay-100">
+        <CardContent className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+              <Cpu className="size-4.5" />
+            </span>
+            <div>
+              <p className="text-sm font-medium">Firmware y dispositivos</p>
+              <p className="text-xs text-muted-foreground">Versiones, estado en vivo y actualizaciones remotas (OTA).</p>
+            </div>
+          </div>
+          <Button asChild size="sm" variant="outline">
+            <Link to="/admin/firmware">Abrir</Link>
+          </Button>
+        </CardContent>
+      </Card>
 
       <MqttActivityFeed />
     </div>

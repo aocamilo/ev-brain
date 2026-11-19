@@ -1,6 +1,14 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
-import { ChargerPatch, ChargerRecord, ChargerRepository, CreateChargerInput, CreateChargerResult } from "../../../application/ports/charger.repository";
+import {
+  ChargerDeviceRecord,
+  ChargerInventoryPatch,
+  ChargerPatch,
+  ChargerRecord,
+  ChargerRepository,
+  CreateChargerInput,
+  CreateChargerResult,
+} from "../../../application/ports/charger.repository";
 import { PrismaService } from "../prisma.service";
 
 function isRecordNotFound(err: unknown): boolean {
@@ -46,5 +54,16 @@ export class ChargerPrismaRepository implements ChargerRepository {
       if (isUniqueConstraintViolation(err)) return { ok: false, reason: "already_exists" };
       throw err;
     }
+  }
+
+  async findDevicesBySite(siteId: string): Promise<ChargerDeviceRecord[]> {
+    return this.prisma.charger.findMany({ where: { siteId }, orderBy: { chargerId: "asc" } });
+  }
+
+  async updateInventory(siteId: string, chargerId: number, patch: ChargerInventoryPatch): Promise<boolean> {
+    // updateMany en vez de update: no lanza P2025 si el cargador no está
+    // registrado, y el inventario llega para cargadores que quizás nadie dio de alta.
+    const { count } = await this.prisma.charger.updateMany({ where: { siteId, chargerId }, data: patch });
+    return count > 0;
   }
 }

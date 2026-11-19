@@ -40,3 +40,26 @@ const SITE_CONFIG_ERRORS: Record<string, string> = {
 export function describeSiteConfigError(reason: string): string {
   return SITE_CONFIG_ERRORS[reason] ?? `Configuración inválida (${reason}).`;
 }
+
+export function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toLocaleString("es-CO", { maximumFractionDigits: 2 })} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toLocaleString("es-CO", { maximumFractionDigits: 1 })} KB`;
+  return `${bytes} B`;
+}
+
+const FIRMWARE_ERRORS: Record<string, string> = {
+  not_esp32_image: "El archivo no es una imagen de aplicación ESP32 (debe empezar con el byte 0xE9).",
+  image_too_large: "La imagen supera el máximo de 4 MB.",
+  empty_image: "El archivo está vacío.",
+  invalid_version: "Versión inválida (ej. 2.0.1).",
+  invalid_target: "Destino inválido.",
+  already_exists: "Ya existe un release con ese destino y versión.",
+  charger_not_found: "El cargador no está registrado en este conjunto.",
+  charger_id_not_allowed: "Un release de central no se puede enviar a un cargador.",
+  no_chargers: "No hay cargadores registrados en este conjunto.",
+  release_not_found: "El release ya no existe.",
+};
+
+export function describeFirmwareError(reason: string): string {
+  return FIRMWARE_ERRORS[reason] ?? `No se pudo completar la operación (${reason}).`;
+}

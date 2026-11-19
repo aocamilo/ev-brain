@@ -58,4 +58,20 @@ describe("RecordCentralStatusUseCase", () => {
 
     expect(siteRepo.statusUpdates).toEqual([]);
   });
+
+  it("stores the firmware version when the status carries one", async () => {
+    const { useCase, siteRepo } = makeSut();
+
+    await useCase.execute("test-site", "online", "2.0.0");
+
+    expect(siteRepo.fwVersionUpdates).toEqual([{ siteId: SITE_ID, fwVersion: "2.0.0" }]);
+  });
+
+  it("does not touch the firmware version when the status has none (e.g. LWT offline)", async () => {
+    const { useCase, siteRepo } = makeSut();
+
+    await useCase.execute("test-site", "offline");
+
+    expect(siteRepo.fwVersionUpdates).toEqual([]);
+  });
 });

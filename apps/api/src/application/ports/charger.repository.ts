@@ -7,6 +7,23 @@ export interface ChargerRecord {
   status: string;
 }
 
+/** Lo que la central reporta de cada cargador por central/inventory. */
+export interface ChargerInventoryPatch {
+  online: boolean;
+  fwVersion?: string | null;
+  lastState?: string | null;
+  mode?: string | null;
+  lastSeenAt?: Date;
+}
+
+export type ChargerDeviceRecord = ChargerRecord & {
+  fwVersion: string | null;
+  online: boolean;
+  lastState: string | null;
+  mode: string | null;
+  lastSeenAt: Date | null;
+};
+
 export interface ChargerPatch {
   status?: string;
   maxCurrentMa?: number;
@@ -28,4 +45,7 @@ export interface ChargerRepository {
   findAllBySite(siteId: string): Promise<ChargerRecord[]>;
   update(siteId: string, chargerId: number, patch: ChargerPatch): Promise<ChargerRecord | null>;
   create(input: CreateChargerInput): Promise<CreateChargerResult>;
+  findDevicesBySite(siteId: string): Promise<ChargerDeviceRecord[]>;
+  /** false si el cargador no está registrado -- nunca crea filas. */
+  updateInventory(siteId: string, chargerId: number, patch: ChargerInventoryPatch): Promise<boolean>;
 }

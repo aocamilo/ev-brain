@@ -110,6 +110,7 @@ export class ChargingSessionPrismaRepository implements ChargingSessionRepositor
             costCents: input.costCents,
             endReason: input.endReason,
             openKey: null,
+            ...(input.centralSessionId ? { centralSessionId: input.centralSessionId } : {}),
           },
         });
         await tx.user.update({
@@ -139,6 +140,20 @@ export class ChargingSessionPrismaRepository implements ChargingSessionRepositor
     }
   }
 
+  async bindCentralSessionId(siteId: string, chargerId: number, centralSessionId: string): Promise<void> {
+    await this.prisma.chargingSession.updateMany({
+      where: { openKey: openKeyFor(siteId, chargerId), centralSessionId: null },
+      data: { centralSessionId },
+    });
+  }
+
+  async existsClosedWithCentralSessionId(siteId: string, chargerId: number, centralSessionId: string): Promise<boolean> {
+    const count = await this.prisma.chargingSession.count({
+      where: { siteId, chargerId, centralSessionId, endedAt: { not: null } },
+    });
+    return count > 0;
+  }
+
   async sumEnergyByChargerForSite(siteId: string): Promise<Record<number, number>> {
     const groups = await this.prisma.chargingSession.groupBy({
       by: ["chargerId"],
@@ -162,6 +177,7 @@ function toRecord(session: {
   startedAt: Date;
   grantedCurrentMa: number;
   grantedQuotaWh: number;
+  centralSessionId: string | null;
 }): ChargingSessionRecord {
   return {
     id: session.id,
@@ -171,5 +187,6 @@ function toRecord(session: {
     startedAt: session.startedAt,
     grantedCurrentMa: session.grantedCurrentMa,
     grantedQuotaWh: session.grantedQuotaWh,
+    centralSessionId: session.centralSessionId,
   };
 }

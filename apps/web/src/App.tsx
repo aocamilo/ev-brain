@@ -5,6 +5,7 @@ import { RoleRoute } from "@/components/role-route";
 import { LoginPage } from "@/features/auth/login-page";
 import { ResidentDashboard } from "@/features/resident/resident-dashboard";
 import { AdminDashboard } from "@/features/admin/admin-dashboard";
+import { FirmwarePage } from "@/features/firmware/firmware-page";
 import { NotFoundPage } from "@/features/not-found-page";
 import { useSession } from "@/lib/auth-client";
 import { homePathFor } from "@/lib/roles";
@@ -28,6 +29,7 @@ function App() {
 
           <Route element={<RoleRoute role="site_admin" />}>
             <Route path="/admin" element={<AdminDashboard />} />
+            <Route path="/admin/firmware" element={<FirmwarePage />} />
           </Route>
         </Route>
       </Route>

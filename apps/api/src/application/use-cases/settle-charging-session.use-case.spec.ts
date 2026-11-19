@@ -98,6 +98,72 @@ describe("SettleChargingSessionUseCase", () => {
     expect(sessionRepo.settledSessions).toHaveLength(1);
   });
 
+  describe("con session_id de la central (firmware v2)", () => {
+    async function openSession(sessionRepo: FakeChargingSessionRepository) {
+      await sessionRepo.createOpen({
+        siteId: SITE_ID,
+        chargerRefId: "ref-1",
+        chargerId: 2,
+        userId: USER_ID,
+        grantedCurrentMa: 16_000,
+        grantedQuotaWh: 55_555,
+      });
+    }
+
+    it("liquida y guarda el centralSessionId", async () => {
+      const { useCase, sessionRepo } = makeSut();
+      await openSession(sessionRepo);
+
+      await useCase.execute({ mqttSiteId: "test-site", chargerId: 2, totalEnergyWh: 5_000, centralSessionId: "111" });
+
+      expect(sessionRepo.settledSessions).toHaveLength(1);
+      expect(sessionRepo.settledSessions[0].centralSessionId).toBe("111");
+    });
+
+    it("un finished duplicado (reenvío tras reconexión) NO liquida la sesión nueva del mismo cargador", async () => {
+      const { useCase, sessionRepo } = makeSut();
+      await openSession(sessionRepo);
+      await useCase.execute({ mqttSiteId: "test-site", chargerId: 2, totalEnergyWh: 5_000, centralSessionId: "111" });
+
+      await openSession(sessionRepo); // el residente inicia otra carga
+      await useCase.execute({ mqttSiteId: "test-site", chargerId: 2, totalEnergyWh: 5_000, centralSessionId: "111" });
+
+      expect(sessionRepo.settledSessions).toHaveLength(1);
+      expect(await sessionRepo.findOpenByKey(SITE_ID, 2)).not.toBeNull();
+    });
+
+    it("ignora un finished cuya session_id no coincide con la ligada por 'started'", async () => {
+      const { useCase, sessionRepo } = makeSut();
+      await openSession(sessionRepo);
+      await useCase.recordStarted({ mqttSiteId: "test-site", chargerId: 2, centralSessionId: "222" });
+
+      await useCase.execute({ mqttSiteId: "test-site", chargerId: 2, totalEnergyWh: 5_000, centralSessionId: "111" });
+      expect(sessionRepo.settledSessions).toHaveLength(0);
+
+      await useCase.execute({ mqttSiteId: "test-site", chargerId: 2, totalEnergyWh: 4_000, centralSessionId: "222" });
+      expect(sessionRepo.settledSessions).toHaveLength(1);
+    });
+
+    it("'started' no pisa un centralSessionId ya ligado", async () => {
+      const { useCase, sessionRepo } = makeSut();
+      await openSession(sessionRepo);
+      await useCase.recordStarted({ mqttSiteId: "test-site", chargerId: 2, centralSessionId: "222" });
+      await useCase.recordStarted({ mqttSiteId: "test-site", chargerId: 2, centralSessionId: "333" });
+
+      expect((await sessionRepo.findOpenByKey(SITE_ID, 2))?.centralSessionId).toBe("222");
+    });
+
+    it("session_id '0' se trata como ausente (comportamiento previo)", async () => {
+      const { useCase, sessionRepo } = makeSut();
+      await openSession(sessionRepo);
+
+      await useCase.execute({ mqttSiteId: "test-site", chargerId: 2, totalEnergyWh: 0, centralSessionId: "0" });
+
+      expect(sessionRepo.settledSessions).toHaveLength(1);
+      expect(sessionRepo.settledSessions[0].centralSessionId).toBeUndefined();
+    });
+  });
+
   it("does nothing for an unknown mqttSiteId", async () => {
     const { useCase, sessionRepo } = makeSut();
 

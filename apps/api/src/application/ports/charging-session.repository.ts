@@ -6,6 +6,9 @@ export interface ChargingSessionRecord {
   startedAt: Date;
   grantedCurrentMa: number;
   grantedQuotaWh: number;
+  // session_id u32 que asigna la central (firmware v2), como string decimal.
+  // null hasta que llega "started" o "finished" con session_id.
+  centralSessionId?: string | null;
 }
 
 export interface ClosedSessionRecord {
@@ -39,6 +42,7 @@ export interface SettleInput {
   totalEnergyWh: number;
   costCents: number;
   endReason: string;
+  centralSessionId?: string;
 }
 
 export type SettleResult =
@@ -62,6 +66,10 @@ export interface ChargingSessionRepository {
   // domain/charging-session/charging-session.ts::settle).
   findOpenByKey(siteId: string, chargerId: number): Promise<ChargingSessionRecord | null>;
   settleAndClose(input: SettleInput): Promise<SettleResult>;
+  /** Liga el session_id de la central a la sesión abierta, solo si aún no tiene uno. */
+  bindCentralSessionId(siteId: string, chargerId: number, centralSessionId: string): Promise<void>;
+  /** ¿Ya se liquidó una sesión de este cargador con ese session_id de la central? */
+  existsClosedWithCentralSessionId(siteId: string, chargerId: number, centralSessionId: string): Promise<boolean>;
   findOpenByUser(userId: string): Promise<ChargingSessionRecord | null>;
   listByUser(userId: string, limit: number, offset: number): Promise<{ items: ClosedSessionRecord[]; total: number }>;
   /** chargerId (el u16 de ESP-NOW) -> suma de totalEnergyWh de sus sesiones cerradas en el sitio. */

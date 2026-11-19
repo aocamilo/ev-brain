@@ -3,6 +3,8 @@ import {
   CHARGER_REPOSITORY,
   CHARGING_SESSION_REPOSITORY,
   CLOCK,
+  FIRMWARE_RELEASE_REPOSITORY,
+  OTA_DEPLOYMENT_REPOSITORY,
   SITE_REPOSITORY,
   TELEMETRY_REPOSITORY,
   USER_REPOSITORY,
@@ -15,6 +17,8 @@ import { ChargerPrismaRepository } from "./repositories/charger.prisma-repositor
 import { ChargingSessionPrismaRepository } from "./repositories/charging-session.prisma-repository";
 import { TelemetryPrismaRepository } from "./repositories/telemetry.prisma-repository";
 import { WalletTransactionPrismaRepository } from "./repositories/wallet-transaction.prisma-repository";
+import { FirmwareReleasePrismaRepository } from "./repositories/firmware-release.prisma-repository";
+import { OtaDeploymentPrismaRepository } from "./repositories/ota-deployment.prisma-repository";
 import { RealClock } from "../real-clock";
 
 @Module({
@@ -26,6 +30,8 @@ import { RealClock } from "../real-clock";
     { provide: CHARGING_SESSION_REPOSITORY, useClass: ChargingSessionPrismaRepository },
     { provide: TELEMETRY_REPOSITORY, useClass: TelemetryPrismaRepository },
     { provide: WALLET_TRANSACTION_REPOSITORY, useClass: WalletTransactionPrismaRepository },
+    { provide: FIRMWARE_RELEASE_REPOSITORY, useClass: FirmwareReleasePrismaRepository },
+    { provide: OTA_DEPLOYMENT_REPOSITORY, useClass: OtaDeploymentPrismaRepository },
     { provide: CLOCK, useClass: RealClock },
   ],
   exports: [
@@ -35,6 +41,8 @@ import { RealClock } from "../real-clock";
     CHARGING_SESSION_REPOSITORY,
     TELEMETRY_REPOSITORY,
     WALLET_TRANSACTION_REPOSITORY,
+    FIRMWARE_RELEASE_REPOSITORY,
+    OTA_DEPLOYMENT_REPOSITORY,
     CLOCK,
   ],
 })

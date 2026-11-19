@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
-import { ConfirmTopUpResult, WalletTransactionRepository } from "../../../application/ports/wallet-transaction.repository";
+import { ConfirmTopUpResult, TopUpRecord, TopUpStatus, WalletTransactionRepository } from "../../../application/ports/wallet-transaction.repository";
 import { PrismaService } from "../prisma.service";
 
 function isUniqueConstraintViolation(err: unknown): boolean {
@@ -29,6 +29,12 @@ export class WalletTransactionPrismaRepository implements WalletTransactionRepos
       if (isUniqueConstraintViolation(err)) throw new Error(`duplicate providerReference: ${input.providerReference}`);
       throw err;
     }
+  }
+
+  async findTopUp(providerReference: string): Promise<TopUpRecord | null> {
+    const row = await this.prisma.walletTransaction.findUnique({ where: { providerReference } });
+    if (!row || row.type !== "topup") return null;
+    return { userId: row.userId, amountCents: row.amountCents, status: row.status as TopUpStatus };
   }
 
   async confirmTopUp(providerReference: string): Promise<ConfirmTopUpResult> {

@@ -81,11 +81,85 @@ export interface MqttLogEntry {
   receivedAt: string;
 }
 
+export type TopUpStatus = "pending" | "confirmed" | "failed";
+
 export interface CheckoutParams {
   publicKey: string;
   amountCents: number;
   currency: string;
   reference: string;
   signature: string;
-  redirectUrl: string;
+  redirectUrl?: string;
+}
+
+// --- Firmware / OTA (docs/70-operacion-y-despliegue.md) ---
+
+export type FirmwareTarget = "central" | "charger";
+
+export interface FirmwareRelease {
+  id: string;
+  target: FirmwareTarget;
+  version: string;
+  sha256: string;
+  sizeBytes: number;
+  notes: string | null;
+  createdAt: string;
+}
+
+export type OtaState = "pending" | "downloading" | "success" | "failed" | "rejected_busy";
+
+export interface OtaDeployment {
+  id: number;
+  otaId: number;
+  siteId: string;
+  releaseId: string;
+  releaseVersion: string;
+  target: FirmwareTarget;
+  chargerId: number | null;
+  state: OtaState;
+  progressPct: number;
+  errorCode: number;
+  reportedVersion: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StartOtaInput {
+  releaseId: string;
+  /** Ausente o 0 = todos los cargadores del sitio. */
+  chargerId?: number;
+}
+
+export interface ChargerTelemetryDetail {
+  chargerId: number;
+  state: string | null;
+  pilotV: number | null;
+  gridV: number | null;
+  currentA: number | null;
+  powerW: number | null;
+  pf: number | null;
+  appliedCurrentA: number | null;
+  energyTotalWh: number | null;
+  sessionEnergyWh: number | null;
+  sessionSeconds: number | null;
+  mode: string | null;
+  fwVersion: string | null;
+  receivedAt: string;
+}
+
+export interface ChargerDevice {
+  id: string;
+  chargerId: number;
+  status: string;
+  fwVersion: string | null;
+  online: boolean;
+  lastState: string | null;
+  mode: string | null;
+  lastSeenAt: string | null;
+  telemetry: ChargerTelemetryDetail | null;
+}
+
+export interface SiteDevices {
+  central: { status: string; fwVersion: string | null; lastSeenAt: string | null };
+  chargers: ChargerDevice[];
 }

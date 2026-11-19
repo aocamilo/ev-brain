@@ -6,6 +6,8 @@ export const testPrisma = new PrismaClient();
 
 export async function truncateAll(): Promise<void> {
   await testPrisma.$transaction([
+    testPrisma.otaDeployment.deleteMany(),
+    testPrisma.firmwareRelease.deleteMany(),
     testPrisma.walletTransaction.deleteMany(),
     testPrisma.telemetrySample.deleteMany(),
     testPrisma.chargingSession.deleteMany(),

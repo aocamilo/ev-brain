@@ -2,11 +2,16 @@ import { Module } from "@nestjs/common";
 import { PersistenceModule } from "../infrastructure/persistence/persistence.module";
 import { MqttGatewayModule } from "../infrastructure/mqtt/mqtt-gateway.module";
 import { PaymentsModule } from "../infrastructure/payments/payments.module";
+import { FirmwareModule } from "../infrastructure/firmware/firmware.module";
 import {
   CENTRAL_GATEWAY,
   CHARGER_REPOSITORY,
   CHARGING_SESSION_REPOSITORY,
   CLOCK,
+  FIRMWARE_RELEASE_REPOSITORY,
+  FIRMWARE_STORAGE,
+  FIRMWARE_URL_SIGNER,
+  OTA_DEPLOYMENT_REPOSITORY,
   PAYMENT_GATEWAY,
   SITE_REPOSITORY,
   TELEMETRY_REPOSITORY,
@@ -25,8 +30,17 @@ import { UpdateSiteConfigUseCase } from "./use-cases/update-site-config.use-case
 import { UpdateChargerUseCase } from "./use-cases/update-charger.use-case";
 import { InitiateTopUpUseCase } from "./use-cases/initiate-top-up.use-case";
 import { ConfirmTopUpUseCase } from "./use-cases/confirm-top-up.use-case";
+import { VerifyTopUpUseCase } from "./use-cases/verify-top-up.use-case";
 import { CreateChargerUseCase } from "./use-cases/create-charger.use-case";
 import { ListChargersUseCase } from "./use-cases/list-chargers.use-case";
+import { UploadFirmwareReleaseUseCase } from "./use-cases/upload-firmware-release.use-case";
+import { ListFirmwareReleasesUseCase } from "./use-cases/list-firmware-releases.use-case";
+import { StartOtaDeploymentUseCase } from "./use-cases/start-ota-deployment.use-case";
+import { RecordOtaStatusUseCase } from "./use-cases/record-ota-status.use-case";
+import { RecordCentralInventoryUseCase } from "./use-cases/record-central-inventory.use-case";
+import { ListOtaDeploymentsUseCase } from "./use-cases/list-ota-deployments.use-case";
+import { GetSiteDevicesUseCase } from "./use-cases/get-site-devices.use-case";
+import { GetFirmwareDownloadUseCase } from "./use-cases/get-firmware-download.use-case";
 
 /**
  * Los casos de uso son clases TS puras, sin @Injectable() ni decoradores de
@@ -35,7 +49,7 @@ import { ListChargersUseCase } from "./use-cases/list-chargers.use-case";
  * sabe que Nest existe.
  */
 @Module({
-  imports: [PersistenceModule, MqttGatewayModule, PaymentsModule],
+  imports: [PersistenceModule, MqttGatewayModule, PaymentsModule, FirmwareModule],
   providers: [
     {
       provide: PublishSiteConfigUseCase,
@@ -107,6 +121,11 @@ import { ListChargersUseCase } from "./use-cases/list-chargers.use-case";
       inject: [PAYMENT_GATEWAY, WALLET_TRANSACTION_REPOSITORY],
     },
     {
+      provide: VerifyTopUpUseCase,
+      useFactory: (gateway, walletRepo) => new VerifyTopUpUseCase(gateway, walletRepo),
+      inject: [PAYMENT_GATEWAY, WALLET_TRANSACTION_REPOSITORY],
+    },
+    {
       provide: CreateChargerUseCase,
       useFactory: (chargerRepo) => new CreateChargerUseCase(chargerRepo),
       inject: [CHARGER_REPOSITORY],
@@ -115,6 +134,55 @@ import { ListChargersUseCase } from "./use-cases/list-chargers.use-case";
       provide: ListChargersUseCase,
       useFactory: (chargerRepo, sessionRepo) => new ListChargersUseCase(chargerRepo, sessionRepo),
       inject: [CHARGER_REPOSITORY, CHARGING_SESSION_REPOSITORY],
+    },
+    {
+      provide: UploadFirmwareReleaseUseCase,
+      useFactory: (releaseRepo, storage) => new UploadFirmwareReleaseUseCase(releaseRepo, storage),
+      inject: [FIRMWARE_RELEASE_REPOSITORY, FIRMWARE_STORAGE],
+    },
+    {
+      provide: ListFirmwareReleasesUseCase,
+      useFactory: (releaseRepo) => new ListFirmwareReleasesUseCase(releaseRepo),
+      inject: [FIRMWARE_RELEASE_REPOSITORY],
+    },
+    {
+      provide: StartOtaDeploymentUseCase,
+      useFactory: (siteRepo, chargerRepo, releaseRepo, deploymentRepo, urlSigner, gateway, clock) =>
+        new StartOtaDeploymentUseCase(siteRepo, chargerRepo, releaseRepo, deploymentRepo, urlSigner, gateway, clock),
+      inject: [
+        SITE_REPOSITORY,
+        CHARGER_REPOSITORY,
+        FIRMWARE_RELEASE_REPOSITORY,
+        OTA_DEPLOYMENT_REPOSITORY,
+        FIRMWARE_URL_SIGNER,
+        CENTRAL_GATEWAY,
+        CLOCK,
+      ],
+    },
+    {
+      provide: RecordOtaStatusUseCase,
+      useFactory: (siteRepo, deploymentRepo) => new RecordOtaStatusUseCase(siteRepo, deploymentRepo),
+      inject: [SITE_REPOSITORY, OTA_DEPLOYMENT_REPOSITORY],
+    },
+    {
+      provide: RecordCentralInventoryUseCase,
+      useFactory: (siteRepo, chargerRepo, clock) => new RecordCentralInventoryUseCase(siteRepo, chargerRepo, clock),
+      inject: [SITE_REPOSITORY, CHARGER_REPOSITORY, CLOCK],
+    },
+    {
+      provide: ListOtaDeploymentsUseCase,
+      useFactory: (deploymentRepo) => new ListOtaDeploymentsUseCase(deploymentRepo),
+      inject: [OTA_DEPLOYMENT_REPOSITORY],
+    },
+    {
+      provide: GetSiteDevicesUseCase,
+      useFactory: (siteRepo, chargerRepo) => new GetSiteDevicesUseCase(siteRepo, chargerRepo),
+      inject: [SITE_REPOSITORY, CHARGER_REPOSITORY],
+    },
+    {
+      provide: GetFirmwareDownloadUseCase,
+      useFactory: (releaseRepo, storage, urlSigner, clock) => new GetFirmwareDownloadUseCase(releaseRepo, storage, urlSigner, clock),
+      inject: [FIRMWARE_RELEASE_REPOSITORY, FIRMWARE_STORAGE, FIRMWARE_URL_SIGNER, CLOCK],
     },
   ],
   exports: [
@@ -130,8 +198,17 @@ import { ListChargersUseCase } from "./use-cases/list-chargers.use-case";
     UpdateChargerUseCase,
     InitiateTopUpUseCase,
     ConfirmTopUpUseCase,
+    VerifyTopUpUseCase,
     CreateChargerUseCase,
     ListChargersUseCase,
+    UploadFirmwareReleaseUseCase,
+    ListFirmwareReleasesUseCase,
+    StartOtaDeploymentUseCase,
+    RecordOtaStatusUseCase,
+    RecordCentralInventoryUseCase,
+    ListOtaDeploymentsUseCase,
+    GetSiteDevicesUseCase,
+    GetFirmwareDownloadUseCase,
   ],
 })
 export class ApplicationModule {}

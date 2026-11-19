@@ -1,4 +1,4 @@
-import { buildTopic, extractSiteId, matchTopic } from "./topics";
+import { buildTopic, extractSiteId, matchTopic, topicPattern } from "./topics";
 
 describe("buildTopic", () => {
   it("builds the auth/response topic for a given site", () => {
@@ -7,6 +7,27 @@ describe("buildTopic", () => {
 
   it("builds the telemetry batch topic for a given site", () => {
     expect(buildTopic("central_telemetry_batch", "test-site")).toBe("sites/test-site/central/telemetry/batch");
+  });
+
+  it("builds the OTA command topic for a given site", () => {
+    expect(buildTopic("server_ota_command", "test-site")).toBe("sites/test-site/server/ota/command");
+  });
+
+  it("builds the OTA status, inventory and telemetry detail topics", () => {
+    expect(buildTopic("central_ota_status", "s1")).toBe("sites/s1/central/ota/status");
+    expect(buildTopic("central_inventory", "s1")).toBe("sites/s1/central/inventory");
+    expect(buildTopic("central_telemetry_detail", "s1")).toBe("sites/s1/central/telemetry/detail");
+  });
+});
+
+describe("topicPattern", () => {
+  it("replaces the site id with a single-level wildcard", () => {
+    expect(topicPattern("central_ota_status")).toBe("sites/+/central/ota/status");
+  });
+
+  it("produces patterns that match the built topics and nothing else", () => {
+    expect(matchTopic(topicPattern("central_telemetry_detail"), buildTopic("central_telemetry_detail", "s1"))).toBe(true);
+    expect(matchTopic(topicPattern("central_telemetry_detail"), buildTopic("central_telemetry_batch", "s1"))).toBe(false);
   });
 });
 

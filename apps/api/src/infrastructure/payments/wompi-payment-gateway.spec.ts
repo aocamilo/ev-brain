@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { WompiPaymentGateway } from "./wompi-payment-gateway";
 
-const CONFIG = { publicKey: "pub_test_abc", integritySecret: "test_integrity_xyz", eventsSecret: "test_events_xyz" };
+const CONFIG = { publicKey: "pub_test_abc", integritySecret: "test_integrity_xyz", eventsSecret: "test_events_xyz", apiBaseUrl: "https://sandbox.wompi.co/v1" };
 
 function sha256Hex(input: string): string {
   return createHash("sha256").update(input).digest("hex");
@@ -22,6 +22,17 @@ describe("WompiPaymentGateway", () => {
         signature: sha256Hex(`topup_1500000COPtest_integrity_xyz`),
         redirectUrl: "https://app.example.com/return",
       });
+    });
+  });
+
+  describe("buildCheckout with a local redirect URL", () => {
+    it.each(["http://localhost:5173/app", "http://127.0.0.1:5173/app", "http://192.168.1.20:5173/app", "not a url"])("omits redirectUrl %s, which Wompi's checkout rejects with 403", (redirectUrl) => {
+      const gateway = new WompiPaymentGateway(CONFIG);
+
+      const checkout = gateway.buildCheckout({ reference: "topup_1", amountCents: 500_000, redirectUrl });
+
+      expect(checkout.redirectUrl).toBeUndefined();
+      expect(checkout.signature).toBe(sha256Hex(`topup_1500000COPtest_integrity_xyz`));
     });
   });
 

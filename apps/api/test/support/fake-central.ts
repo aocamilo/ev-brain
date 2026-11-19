@@ -70,6 +70,15 @@ export class FakeCentral {
     );
   }
 
+  async subscribeToOtaCommands(): Promise<void> {
+    await this.subscribe(`sites/${this.mqttSiteId}/server/ota/command`);
+  }
+
+  /** JSON arbitrario bajo sites/{site}/{suffix} -- para los tópicos OTA/inventario. */
+  async publishJson(topicSuffix: string, payload: unknown, opts: { qos: 0 | 1; retain?: boolean } = { qos: 1 }): Promise<void> {
+    await this.publish(`sites/${this.mqttSiteId}/${topicSuffix}`, JSON.stringify(payload), opts);
+  }
+
   async waitForMessage(topicSuffix: string, timeoutMs = 4000): Promise<{ topic: string; payload: Buffer }> {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {

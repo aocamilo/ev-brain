@@ -11,7 +11,8 @@ export interface CheckoutParams {
   reference: string;
   /** Firma de integridad para que el checkout no pueda manipularse con otro monto. */
   signature: string;
-  redirectUrl: string;
+  /** Ausente cuando la pasarela no acepta esa URL (ver WompiPaymentGateway.buildCheckout). */
+  redirectUrl?: string;
 }
 
 export type WebhookTransactionStatus = "approved" | "declined" | "voided" | "pending" | "error";
@@ -27,4 +28,10 @@ export interface PaymentGatewayPort {
   buildCheckout(input: { reference: string; amountCents: number; redirectUrl: string }): CheckoutParams;
   /** Devuelve null si el checksum no es válido -- el caller no debe procesar nada en ese caso. */
   parseWebhookEvent(rawBody: string, headers: Record<string, string>): WebhookResult | null;
+  /**
+   * Consulta el estado de una transacción directamente a la pasarela (no al
+   * cliente). Es el camino de conciliación cuando el webhook no llega o se
+   * demora -- null si la pasarela no conoce ese id.
+   */
+  fetchTransaction(providerTransactionId: string): Promise<WebhookResult | null>;
 }
