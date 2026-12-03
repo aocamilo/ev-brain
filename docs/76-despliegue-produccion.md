@@ -56,7 +56,21 @@ echo '/swapfile none swap sw 0 0' >> /etc/fstab
 
 ### 3. Traer el código
 
-El repo es privado: usa una *deploy key* de solo lectura.
+**Opción usada en producción (push directo, sin llaves en GitHub):** el servidor tiene su propio repo y se le hace `git push` desde el Mac.
+
+```bash
+# en el servidor
+git init -b main /opt/ev-brain && cd /opt/ev-brain
+git config receive.denyCurrentBranch updateInstead
+git symbolic-ref HEAD refs/heads/<rama-que-se-despliega>
+# en el Mac
+git remote add prod ssh://root@<IP>/opt/ev-brain
+git push prod <rama-que-se-despliega>
+```
+
+Desplegar una versión nueva: `git push prod <rama> && ssh root@<IP> /opt/ev-brain/infra/prod/scripts/deploy.sh`.
+
+**Alternativa (el servidor clona desde GitHub):** el repo es privado, usa una *deploy key* de solo lectura.
 
 ```bash
 ssh-keygen -t ed25519 -f ~/.ssh/github_deploy -N ""
@@ -160,7 +174,7 @@ crontab -e
 
 - Los backups quedan en el mismo disco: activar además **Backups** del servidor en Hetzner (+20 % del precio) o copiar `infra/prod/backups/` fuera.
 - Guardar fuera del servidor (gestor de contraseñas): `infra/prod/.env` y `infra/prod/mosquitto/certs/ca.key`. Sin la CA, cambiarla obliga a re-pegar `ca.crt` en todos los maestros.
-- Actualizar a una nueva versión: `./scripts/deploy.sh` (pull + rebuild; las migraciones corren solas al arrancar la API).
+- Actualizar a una nueva versión: `git push prod <rama>` y luego `./scripts/deploy.sh` en el servidor (rebuild; las migraciones corren solas al arrancar la API).
 - Restaurar: `gunzip -c backups/X.sql.gz | docker compose exec -T postgres psql -U ev ev_brain`.
 
 ## Cambiar al dominio definitivo
