@@ -17,7 +17,7 @@ uint8_t g_lanKey[LAN_KEY_SIZE];
 bool g_lanKeyGeneratedNow = false;
 uint16_t g_bootCtr = 0;
 
-#ifdef PINTUEV_INDIVIDUAL
+#ifdef PINTUEV_COMBINED
 // El cargador del mismo chip usa "pintuev" con claves homónimas (admin_pass,
 // boot_ctr, lan_key): el maestro va en su propio namespace.
 static const char* NS = "pintuev_m";
@@ -76,7 +76,7 @@ void storageBegin() {
   loadStr(p, "mq_user", g_settings.mqttUser, sizeof(g_settings.mqttUser), "");
   loadStr(p, "mq_pass", g_settings.mqttPass, sizeof(g_settings.mqttPass), "");
   loadStr(p, "site_id", g_settings.siteId, sizeof(g_settings.siteId), "");
-  #ifdef PINTUEV_INDIVIDUAL
+  #ifdef PINTUEV_COMBINED
   // Individual = enchufar y cargar: el maestro pide autorización solo.
   g_settings.autoRequestOnPlug = p.getBool("auto_req", true);
 #else

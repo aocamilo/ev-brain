@@ -1,7 +1,7 @@
 #include "pintuev_loopback.h"
 
 // Solo el env "individual" la usa: en master/charger no se reservan las colas (8 KB de RAM).
-#ifdef PINTUEV_INDIVIDUAL
+#ifdef PINTUEV_COMBINED
 
 #include <Arduino.h>
 #include <string.h>
@@ -63,4 +63,4 @@ size_t pop(Dir dir, uint8_t* out, size_t cap) {
 }  // namespace loopback
 }  // namespace pintuev
 
-#endif  // PINTUEV_INDIVIDUAL
+#endif  // PINTUEV_COMBINED

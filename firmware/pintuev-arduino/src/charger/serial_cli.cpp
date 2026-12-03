@@ -1,8 +1,6 @@
 #include "serial_cli.h"
 
-#ifdef PINTUEV_INDIVIDUAL
 #include "../master/cli.h"
-#endif
 
 #include <Arduino.h>
 
@@ -27,9 +25,8 @@ void help() {
       "  setappass <pass>         contraseña del AP propio (8-63, aplica al reiniciar)\n"
       "  setcap <6-48>            tope de corriente del hardware en A\n"
       "  reboot                   reinicia"
-#ifdef PINTUEV_INDIVIDUAL
-      "\n  m <comando>              comando del maestro interno (m status, m setsite <id>, m setpass <p>...)"
-#endif
+      "\n  setrole esclavo|individual  modo de operación (aplica al reiniciar)"
+      "\n  m <comando>              (individual) comando del maestro interno: m status, m setsite <id>, m setmqtt <u> <p>"
       );
 }
 
@@ -86,10 +83,19 @@ void exec(char* cmd) {
     } else {
       Serial.println("ERROR: 6-48 A");
     }
-#ifdef PINTUEV_INDIVIDUAL
+  } else if (!strcmp(cmd, "setrole")) {
+    const uint8_t r = !strcmp(arg, "individual") ? config_store::ROLE_INDIVIDUAL
+                      : !strcmp(arg, "esclavo") ? config_store::ROLE_SLAVE : 0xFF;
+    if (r == 0xFF) Serial.println("uso: setrole esclavo|individual");
+    else if (app.session.active()) Serial.println("ERROR: hay una sesión activa");
+    else {
+      config_store::setRole(app.cfg, r);
+      Serial.printf("OK: modo %s guardado, reiniciando...\n", config_store::roleName(r));
+      appScheduleReboot(500);
+    }
   } else if (!strcmp(cmd, "m")) {
-    master::cliExecute(arg);
-#endif
+    if (appIndividual()) master::cliExecute(arg);
+    else Serial.println("Solo en modo individual (setrole individual)");
   } else if (!strcmp(cmd, "reboot")) {
     Serial.println("Reiniciando...");
     appScheduleReboot(200);

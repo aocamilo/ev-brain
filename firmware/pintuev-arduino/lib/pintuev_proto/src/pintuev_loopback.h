@@ -4,7 +4,7 @@
 // siguen siendo pintuev_proto v2 completas (HMAC + anti-replay), solo cambia
 // el medio. Dos colas acotadas, una por sentido.
 //
-// Se usa únicamente con -DPINTUEV_INDIVIDUAL; en los env master/charger se
+// Se usa únicamente con -DPINTUEV_COMBINED; en los env master/charger se
 // compila pero nadie la llama.
 // =========================================================================
 #pragma once

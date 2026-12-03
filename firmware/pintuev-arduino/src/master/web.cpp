@@ -20,7 +20,7 @@ using namespace pintuev;
 
 namespace {
 
-#ifdef PINTUEV_INDIVIDUAL
+#ifdef PINTUEV_COMBINED
 WebServer s_server(8080);  // el 80 es del panel del cargador (mismo chip)
 #else
 WebServer s_server(80);

@@ -373,7 +373,7 @@ void autoRequestLoop() {
       a.active = false;
       continue;
     }
-#ifdef PINTUEV_INDIVIDUAL
+#ifdef PINTUEV_COMBINED
     // Equipo individual: sin servidor (sin internet o sin respuesta) la carga
     // NO se bloquea. Se abre una sesión local, que queda en la telemetría de
     // energía pero no se cobra. Un "no autorizado" explícito del servidor
@@ -390,7 +390,7 @@ void autoRequestLoop() {
 #endif
     if (!uplinkConnected() || since(a.lastMs) < AUTO_REQ_RETRY_MS) continue;
     if (a.attempts >= AUTO_REQ_MAX_ATTEMPTS) {
-#ifdef PINTUEV_INDIVIDUAL
+#ifdef PINTUEV_COMBINED
       continue;  // se espera AUTO_REQ_RETRY_MS desde el último intento y cae al respaldo local
 #endif
       Serial.printf("[SES] auth/request cargador %u sin respuesta tras %u intentos\n", id, a.attempts);

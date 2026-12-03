@@ -28,6 +28,8 @@ extern App app;
 // Hay sesión abierta o vehículo conectado (B/C): no se permite OTA ni
 // re-provisionar.
 bool appBusy();
+// Modo individual ACTIVO (fijado al arrancar): el maestro corre en este chip.
+inline bool appIndividual() { return app.cfg.role == config_store::ROLE_INDIVIDUAL; }
 void appScheduleReboot(uint32_t delayMs);
 // Aplica las credenciales STA guardadas (o desconecta si no hay).
 void appConnectWifi();

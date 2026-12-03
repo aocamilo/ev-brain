@@ -41,13 +41,13 @@ uint32_t lastPrintMs = 0;
 bool cmdSeen = false;  // al menos un CMD válido del maestro en este arranque
 String apSsid;
 
-#ifdef PINTUEV_INDIVIDUAL
-// Equipo individual: siempre "esclavo" de su maestro interno (que habla con el
-// servidor y abre sesiones al enchufar, o locales si no hay servidor).
-bool readAutonomousPin() { return false; }
-#else
-bool readAutonomousPin() { return digitalRead(cfg::PIN_SELECTOR_MODO) == LOW; }
-#endif
+// Modo individual: siempre "esclavo" de su maestro interno (que habla con el
+// servidor y abre sesiones al enchufar, o locales si no hay servidor). El
+// GPIO9 (wallbox autónomo) solo aplica en modo esclavo.
+bool readAutonomousPin() {
+  if (appIndividual()) return false;
+  return digitalRead(cfg::PIN_SELECTOR_MODO) == LOW;
+}
 
 void onCmd(const CmdPayload& c) {
   if (!app.slaveMode) return;  // en autónomo los CMD del maestro se ignoran
@@ -55,21 +55,22 @@ void onCmd(const CmdPayload& c) {
   app.session.onMasterCmd(c, millis(), app.meter.totalWh());
 }
 
-#ifdef PINTUEV_INDIVIDUAL
-// Una imagen de "cargador" suelto dejaría al equipo individual sin servidor:
-// se rechaza. El individual se actualiza como "central" (imagen individual).
+// En modo individual el equipo se actualiza como "central" (lo descarga su
+// maestro interno). Una orden de OTA "de cargador" se rechaza para no tener
+// dos actualizaciones (y dos lógicas de rollback) sobre el mismo chip.
 void onOta(const OtaPayload& p) {
+  if (!appIndividual()) {
+    ota::onRequest(p, appBusy());
+    return;
+  }
   OtaStatusPayload s{};
   s.ota_id = p.ota_id;
   s.state = static_cast<uint8_t>(OtaState::FAILED);
-  s.error_code = -200;  // imagen de cargador no aplica a un equipo individual
+  s.error_code = -200;  // en individual, actualizar como "central"
   strncpy(s.version, FW_VERSION, FW_VERSION_LEN - 1);
   app.lan.sendOtaStatus(s);
-  Serial.println("[OTA] Rechazada: imagen de cargador en equipo individual (actualizar como central)");
+  Serial.println("[OTA] Rechazada: en modo individual se actualiza como central");
 }
-#else
-void onOta(const OtaPayload& p) { ota::onRequest(p, appBusy()); }
-#endif
 
 bool sendOtaStatus(const OtaStatusPayload& s) { return app.lan.sendOtaStatus(s); }
 
@@ -191,7 +192,8 @@ void appPrintStatus() {
   Serial.printf("FW %s | particion %s | boot_ctr %u | rollback pendiente: %s\n", FW_VERSION,
                 run ? run->label : "?", app.cfg.bootCtr, ota::pendingVerify() ? "SI" : "no");
   Serial.printf("Modo: %s | ID: %u | clave LAN: %s | PROVISIONADO: %s\n",
-                app.slaveMode ? "ESCLAVO" : "AUTONOMO", app.cfg.chargerId, app.cfg.hasKey ? "si" : "NO",
+                appIndividual() ? "INDIVIDUAL (maestro interno)" : (app.slaveMode ? "ESCLAVO" : "AUTONOMO"),
+                app.cfg.chargerId, app.cfg.hasKey ? "si" : "NO",
                 config_store::provisioned(app.cfg) ? "SI" : "NO");
   Serial.printf("WiFi STA: '%s' -> %s | AP: %s / %s\n", app.cfg.wifiSsid.c_str(),
                 WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "desconectado", apSsid.c_str(),
@@ -214,7 +216,7 @@ void appPrintStatus() {
   Serial.println("===================================================");
 }
 
-#ifdef PINTUEV_INDIVIDUAL
+#ifdef PINTUEV_COMBINED
 #define CHARGER_ENTRY(name) charger_##name
 #else
 #define CHARGER_ENTRY(name) name
@@ -231,13 +233,15 @@ void CHARGER_ENTRY(setup)() {
 
   pinMode(cfg::PIN_SELECTOR_MODO, INPUT_PULLUP);
   delay(5);
-  app.slaveMode = !readAutonomousPin();
-  modeCandidate = !app.slaveMode;
 
   led::begin();
 
-  // 2) Configuración y contadores persistidos.
+  // 2) Configuración y contadores persistidos. El modo (esclavo / individual /
+  //    autónomo por GPIO9) depende del rol guardado: se resuelve después.
   config_store::begin(app.cfg);
+  app.slaveMode = !readAutonomousPin();
+  modeCandidate = !app.slaveMode;
+  Serial.printf("[BOOT] Modo de operación: %s\n", config_store::roleName(app.cfg.role));
   config_store::loadHistory(app.history);
   app.meter.begin(Serial1, cfg::PIN_PZEM_RX, cfg::PIN_PZEM_TX, config_store::loadTotalWh());
 
@@ -356,14 +360,12 @@ void CHARGER_ENTRY(loop)() {
   }
 
   // --- Salud de la imagen (rollback) ---
-  // En el individual decide el maestro (imagen válida = MQTT conectado).
-#ifndef PINTUEV_INDIVIDUAL
-  {
+  // En modo individual decide el maestro interno (imagen válida = MQTT conectado).
+  if (!appIndividual()) {
     const bool masterNotRequired = !app.slaveMode || !config_store::provisioned(app.cfg);
     const bool healthy = cmdSeen || (masterNotRequired && now >= cfg::HEALTHY_AUTONOMOUS_MS);
     ota::rollbackLoop(now, healthy);
   }
-#endif
 
   led::show(ledPattern(), now);
 

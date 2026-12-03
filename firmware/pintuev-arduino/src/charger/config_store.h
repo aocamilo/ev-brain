@@ -18,6 +18,11 @@ struct ChargerConfig {
   String adminPass;
   String apPass;
   uint16_t hwCapDa = cfg::DEFAULT_HW_CAP_DA;
+  // Modo de operación (página de configuración / "setrole"), aplica al reiniciar:
+  //   SLAVE      = esclavo de un maestro por la LAN (unidad, venta de carga)
+  //   INDIVIDUAL = el mismo equipo habla con el servidor (maestro interno)
+  uint8_t role = 0;      // el ACTIVO: fijo desde el arranque
+  uint8_t roleNext = 0;  // el guardado: distinto de role = falta reiniciar
   uint16_t bootCtr = 0;  // ya incrementado para ESTE arranque
 };
 
@@ -38,6 +43,10 @@ void clearWifi(ChargerConfig& c);
 bool setAdminPass(ChargerConfig& c, const String& pass);
 bool setApPass(ChargerConfig& c, const String& pass);
 bool setHwCapDa(ChargerConfig& c, long da);
+bool setRole(ChargerConfig& c, uint8_t role);  // persiste; el cambio aplica al reiniciar
+constexpr uint8_t ROLE_SLAVE = 0;
+constexpr uint8_t ROLE_INDIVIDUAL = 1;
+const char* roleName(uint8_t role);
 
 // Energía y sesión
 double loadTotalWh();

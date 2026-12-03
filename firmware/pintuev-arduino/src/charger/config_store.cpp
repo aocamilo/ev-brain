@@ -29,6 +29,8 @@ void begin(ChargerConfig& c) {
   c.adminPass = prefs.getString("admin_pass", "");
   c.apPass = prefs.getString("ap_pass", "");
   c.hwCapDa = prefs.getUShort("hw_cap_da", cfg::DEFAULT_HW_CAP_DA);
+  c.role = prefs.getUChar("role", ROLE_SLAVE) == ROLE_INDIVIDUAL ? ROLE_INDIVIDUAL : ROLE_SLAVE;
+  c.roleNext = c.role;
   if (c.hwCapDa < cfg::MIN_CURRENT_DA || c.hwCapDa > cfg::MAX_CURRENT_DA) c.hwCapDa = cfg::DEFAULT_HW_CAP_DA;
 
   // boot_ctr: se incrementa y persiste ANTES de emitir la primera trama, para
@@ -88,6 +90,17 @@ bool setLanKeyHex(ChargerConfig& c, const char* hex) {
   memset(k, 0, sizeof(k));
   return c.hasKey;
 }
+
+bool setRole(ChargerConfig& c, uint8_t role) {
+  if (role != ROLE_SLAVE && role != ROLE_INDIVIDUAL) return false;
+  // Solo el modo guardado: el activo (c.role) no cambia en caliente porque el
+  // enlace (LAN o maestro interno) se arma al arrancar.
+  c.roleNext = role;
+  prefs.putUChar("role", role);
+  return true;
+}
+
+const char* roleName(uint8_t role) { return role == ROLE_INDIVIDUAL ? "individual" : "esclavo"; }
 
 bool setWifi(ChargerConfig& c, const String& ssid, const String& pass) {
   if (ssid.isEmpty() || ssid.length() > 32 || pass.length() > 63) return false;

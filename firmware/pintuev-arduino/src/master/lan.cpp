@@ -4,7 +4,7 @@
 #include <WiFiUdp.h>
 
 #include "ota.h"
-#ifdef PINTUEV_INDIVIDUAL
+#ifdef PINTUEV_COMBINED
 #include "pintuev_loopback.h"
 #endif
 #include "sessions.h"
@@ -34,7 +34,7 @@ bool chargerOnline(uint8_t id) {
 }
 
 static void sendFrame(uint8_t id, MsgType type, const void* payload, uint16_t len) {
-#ifdef PINTUEV_INDIVIDUAL
+#ifdef PINTUEV_COMBINED
   // Equipo individual: el "cargador" vive en el mismo chip (id 1). Misma
   // trama v2 (HMAC + anti-replay), transporte en memoria en vez de UDP.
   if (id != 1) return;
@@ -109,7 +109,7 @@ static void handlePacket(size_t len, IPAddress from) {
 
 void lanBegin() {
   memset(g_chargers, 0, sizeof(g_chargers));
-#ifdef PINTUEV_INDIVIDUAL
+#ifdef PINTUEV_COMBINED
   Serial.println("[LAN] Equipo individual: enlace interno con el cargador (sin UDP)");
   return;
 #endif
@@ -119,7 +119,7 @@ void lanBegin() {
 }
 
 void lanLoop() {
-#ifdef PINTUEV_INDIVIDUAL
+#ifdef PINTUEV_COMBINED
   for (int i = 0; i < 8; i++) {
     const size_t n = loopback::pop(loopback::Dir::TO_MASTER, s_rxBuf, sizeof(s_rxBuf));
     if (n == 0) break;
@@ -148,7 +148,7 @@ void lanLoop() {
   // no sesión (sin sesión => authorize=0, session_id=0).
   if (since(s_lastCmdMs) >= CMD_INTERVAL_MS) {
     s_lastCmdMs = millis();
-#ifdef PINTUEV_INDIVIDUAL
+#ifdef PINTUEV_COMBINED
     for (uint8_t id = 1; id <= 1; id++) {
 #else
     for (uint8_t id = 1; id <= MAX_CHARGERS; id++) {

@@ -16,7 +16,7 @@ using namespace pintuev;
 // El core decide en initArduino() si valida la imagen de inmediato. Al
 // devolver true la validación queda en nuestras manos (rollbackLoop): la
 // imagen nueva solo se confirma cuando demuestra estar sana.
-#ifndef PINTUEV_INDIVIDUAL  // en el individual lo define el maestro (src/master/ota.cpp)
+#ifndef PINTUEV_COMBINED  // en el individual lo define el maestro (src/master/ota.cpp)
 extern "C" bool verifyRollbackLater() { return true; }
 #endif
 

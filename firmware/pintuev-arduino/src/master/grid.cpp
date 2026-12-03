@@ -89,7 +89,7 @@ const char* gridModeText(uint8_t lines) {
 
 // Los pines del medidor (GPIO 8, 13, 14, 16-18) son los de la ESP32-S3. En
 // una ESP32 clásica el GPIO 8 es de la flash interna: tocarlo cuelga el chip.
-#if defined(PINTUEV_INDIVIDUAL) || !defined(CONFIG_IDF_TARGET_ESP32S3)
+#if defined(PINTUEV_COMBINED) || !defined(CONFIG_IDF_TARGET_ESP32S3)
 #define GRID_UNAVAILABLE 1
 #endif
 

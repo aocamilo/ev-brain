@@ -35,5 +35,6 @@ class LanLink {
   pintuev::ReplayGuard replay_;
   uint32_t seq_ = 0;
   bool started_ = false;
+  bool internal_ = false;  // modo individual: enlace en memoria con el maestro del mismo chip
   Stats stats_ = {};
 };

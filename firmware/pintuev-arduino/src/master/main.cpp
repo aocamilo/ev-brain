@@ -32,22 +32,22 @@
 using namespace master;
 
 // En el equipo individual (env "individual") el maestro y el cargador
-// comparten chip: src/individual/main.cpp llama a master_setup/master_loop.
-#ifdef PINTUEV_INDIVIDUAL
+// comparten chip (cargador en modo individual): src/combined/main.cpp llama a master_setup/master_loop.
+#ifdef PINTUEV_COMBINED
 #define MASTER_ENTRY(name) master_##name
 #else
 #define MASTER_ENTRY(name) name
 #endif
 
 void MASTER_ENTRY(setup)() {
-#ifndef PINTUEV_INDIVIDUAL
+#ifndef PINTUEV_COMBINED
   Serial.begin(115200);
   delay(200);
 #endif
   Serial.printf("\n[SYS] PINTU EV maestro FW %s\n", FW_VERSION);
   otaBegin();  // detecta imagen OTA pendiente de verificación
 
-#ifndef PINTUEV_INDIVIDUAL
+#ifndef PINTUEV_COMBINED
   WiFi.mode(WIFI_STA);  // RF encendida antes de generar claves (RNG real)
   WiFi.setHostname(HOSTNAME);
   WiFi.setSleep(false);
@@ -66,7 +66,7 @@ void MASTER_ENTRY(setup)() {
   sessionsBegin();
   gridBegin();  // medidor de acometida (tarea propia; no hace nada si grid_lines = 0)
 
-#ifdef PINTUEV_INDIVIDUAL
+#ifdef PINTUEV_COMBINED
   // El WiFi lo maneja el cargador (su panel / setwifi); acá no hay portal.
   configTime(0, 0, "pool.ntp.org", "time.google.com");
   lanBegin();
@@ -107,11 +107,11 @@ void MASTER_ENTRY(loop)() {
   reportsLoop();   // telemetry/batch, detail, inventory
   otaLoop();
   webLoop();
-#ifndef PINTUEV_INDIVIDUAL
+#ifndef PINTUEV_COMBINED
   cliLoop();       // en el individual la consola es del cargador (reenvía con "m <cmd>")
 #endif
   restartLoop();
-#ifndef PINTUEV_INDIVIDUAL
+#ifndef PINTUEV_COMBINED
   delay(1);  // cede CPU a la tarea IDLE / WiFi
 #endif
 }

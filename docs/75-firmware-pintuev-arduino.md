@@ -82,33 +82,34 @@ La versión que nos pasaron después (`legacy/MAESTROS3.ino.txt`) agregó al mae
 - **Telemetría:** `central/grid` cada 5 s → tarjeta "Red eléctrica" en Admin → Firmware.
 - **Servidor por defecto:** un maestro recién flasheado ya apunta a producción (`65-108-241-112.sslip.io:8883`, TLS, CA embebida en `src/master/default_ca.h`). En sitio solo falta poner sitio, usuario (= sitio) y clave. Al cambiar de dominio: `platformio.ini` (`PINTUEV_DEFAULT_MQTT_HOST`) y, si cambia la CA, `scripts/update-default-ca.sh`.
 
-## Equipo individual (env `individual`)
+## Firmware único del cargador: modo esclavo o individual
 
-Para el cliente con **un solo cargador** y sin maestro aparte (monitoreo y cobro desde el servidor). El mismo ESP32-S3 del cargador corre el firmware del cargador **y** el del maestro (`src/individual/main.cpp`). Entre ambos va el protocolo LAN v2 de siempre (HMAC + anti-replay), por un transporte en memoria (`lib/pintuev_proto/src/pintuev_loopback.*`) en vez de UDP. No hay una segunda implementación de sesiones, MQTT ni OTA.
+Desde la v2.2.0 hay **un solo firmware de cargador** (`pio run -e charger`). El modo se elige en la página de configuración del cargador (`http://<ip>/setup`) o por serial (`setrole esclavo|individual`), y aplica al reiniciar. No hay que reinstalar nada para pasar de un negocio al otro.
 
-| | Unidad (maestro + esclavos) | Individual |
+| | **Esclavo** (unidad / venta de carga) | **Individual** (un cargador, sin maestro) |
 |---|---|---|
-| Hardware | 1 maestro + 1..4 cargadores | 1 cargador |
-| Firmware | `pio run -e master` / `-e charger` | `pio run -e individual` |
-| Servidor | un "sitio" con N cargadores | un "sitio" con el cargador **1** |
-| WiFi | portal del maestro + `setwifi` en cada cargador | `setwifi` (o el panel del cargador en su AP) |
-| Panel servidor MQTT | `http://pintuev.local` | `http://<ip>:8080` (el `:80` es el panel del cargador) |
-| Consola | una por equipo | la del cargador; `m <cmd>` va al maestro (`m status`, `m setsite <id>`, `m setpass <clave>`) |
-| Inicio de carga | app, o al enchufar si está activado | **al enchufar** (pide autorización al servidor) |
-| Sin servidor | no inicia (salvo modo local) | a los 20 s carga igual, como sesión **local** que no se cobra. Si el servidor responde "no autorizado", NO carga |
-| OTA remoto | central y cargadores por separado | se actualiza como **central** con el `.bin` del env `individual`. Una imagen de cargador suelto se rechaza (`error -200`) |
-| Medidor de acometida | opcional (`grid 2/3`) | no disponible (el UART es del PZEM del cargador) |
+| Quién lo comanda | Un maestro externo por la LAN (UDP, protocolo v2) | Su maestro interno (`src/master` corriendo en el mismo chip), por un enlace en memoria con el mismo protocolo v2 (`pintuev_loopback`) |
+| Qué se configura en la página | ID (1-4) y clave LAN del maestro | Solo **sitio** y **clave del servidor** (host, TLS y CA vienen de fábrica). ID 1 y clave LAN se fijan solos |
+| Servidor | Lo ve el maestro de la unidad | Se conecta directo (es un "sitio" con el cargador **1**) |
+| Inicio de carga | Lo decide el maestro (app o al enchufar) | **Al enchufar**: pide autorización. Sin servidor en 20 s, carga igual como sesión **local** que no se cobra. Un "no autorizado" del servidor sí bloquea |
+| OTA remoto | Como **charger**, lo reenvía el maestro | Como **central** (el mismo `.bin`); una orden "de cargador" se rechaza (`-200`) |
+| GPIO 9 a GND (wallbox autónomo) | Sí | No aplica |
+| Avanzado | — | Panel del maestro interno en `:8080` (host, puerto, CA). Consola: `m <cmd>` |
+
+Archivo que se sube en Admin → Firmware: el mismo `.pio/build/charger/firmware.bin` sirve para ambos; se sube con destino **charger** para las unidades y con destino **central** para los individuales.
 
 **Alta de un cliente individual** (en el servidor, `infra/prod`):
 
 ```bash
 docker compose exec api pnpm provision site --site-id casa-perez --name "Casa Pérez" --max-a 36 --capacity-a 40
-docker compose exec api pnpm provision user --site-id casa-perez --email cliente@gmail.com --name "Juan Pérez"
-./scripts/mqtt-add-site.sh casa-perez     # clave para el panel :8080 del equipo
+docker compose exec api pnpm provision user --site-id casa-perez --email <correo-del-cliente> --name "Juan Pérez"
+./scripts/mqtt-add-site.sh casa-perez     # clave del servidor para la página del cargador
 ```
 
-Luego, en el admin, registrar el cargador **ID 1** (32 A) y asignarlo al cliente. En el equipo: `setwifi <red> <clave>`, y en `http://<ip>:8080` poner sitio y clave (el host, el TLS y la CA ya vienen de fábrica).
+Luego, en el admin, registrar el cargador **ID 1** (32 A) y asignarlo al cliente. En el equipo: WiFi (`setwifi <red> <clave>` o su red propia `PINTUEV-CARGADOR-XXXX`), y en `http://<ip>/setup`: modo **Individual**, sitio y clave → Guardar → Reiniciar.
+
+Probado en placa (2026-12-03): la misma placa pasó de esclavo → individual (conectó al servidor como `prueba-individual`, enlace interno sin rechazos) → esclavo (volvió a obedecer al maestro de `pintuley`), todo desde la página.
 
 Notas:
-- Sin config del servidor (equipo nuevo y nunca conectado), la carga local usa el presupuesto de respaldo de 16 A. Una vez que recibió la config, usa el tope del sitio.
-- El ID y la clave LAN del cargador se fijan solos en cada arranque (ID 1 + clave del maestro interno). Cambiarlos con `setid`/`setkey` corta el enlace hasta reiniciar.
+- Sin config del servidor (equipo nunca conectado), la carga local usa el presupuesto de respaldo de 16 A; una vez recibida la config, el tope del sitio.
+- En modo esclavo la config del servidor se puede dejar lista de antemano: se guarda y se usa al pasar a individual.

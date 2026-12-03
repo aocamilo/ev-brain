@@ -181,17 +181,21 @@ function updateDashboard(){
     $('e-total').innerText=(d.energiaTotalWh/1000).toFixed(2)+' kWh';
     $('fw').innerText=d.fw;
     let al='';
-    if(!d.modoAutonomo&&!d.provisionado)al+='<div class="notice alert">Cargador SIN PROVISIONAR (falta ID o clave LAN). No cargará en modo esclavo. Ver Configuración.</div>';
-    if(!d.modoAutonomo&&d.provisionado&&d.watchdog)al+='<div class="notice alert">Sin comandos válidos del Maestro: energía cortada'+(d.sesionActiva?' (sesión suspendida)':'')+'.</div>';
+    const ind=d.rol==='individual';
+    if(!ind&&!d.modoAutonomo&&!d.provisionado)al+='<div class="notice alert">Cargador SIN PROVISIONAR (falta ID o clave LAN). No cargará en modo esclavo. Ver Configuración.</div>';
+    if(!ind&&!d.modoAutonomo&&d.provisionado&&d.watchdog)al+='<div class="notice alert">Sin comandos válidos del Maestro: energía cortada'+(d.sesionActiva?' (sesión suspendida)':'')+'.</div>';
+    if(ind&&d.servidor.estado!=='conectado')al+='<div class="notice">Servidor: '+d.servidor.estado+'. Sin servidor, al enchufar carga igual a los 20 s (no se cobra). Ver Configuración.</div>';
+    if(d.rolGuardado!==d.rol)al+='<div class="notice">Modo '+d.rolGuardado+' guardado: reinicie el equipo para aplicarlo.</div>';
     if(d.pausa)al+='<div class="notice">Sesión en pausa por reparto de carga.</div>';
     if(d.ota)al+='<div class="notice">Actualización de firmware en curso…</div>';
     $('alerts').innerHTML=al;
     let badge=$('mode-badge');
     let auto=d.modoAutonomo;
-    badge.innerText=auto?'MODO WALLBOX AUTÓNOMO (PIN 9 = 0V)':'MODO ESCLAVO LAN • ID #'+(d.idCargador||'?');
+    badge.innerText=ind?('MODO INDIVIDUAL • SERVIDOR '+d.servidor.estado.toUpperCase()):(auto?'MODO WALLBOX AUTÓNOMO (PIN 9 = 0V)':'MODO ESCLAVO LAN • ID #'+(d.idCargador||'?'));
     $('autonomous-controls').style.display=auto?'block':'none';
     $('card-limits').style.display=auto?'block':'none';
     $('slave-notice').style.display=auto?'none':'block';
+    $('slave-notice').innerText=ind?'Modo individual: la carga la autoriza el servidor al enchufar. Este panel es solo lectura.':'Modo Esclavo (GPIO 9 al aire): la carga la comanda el Maestro LAN. Este panel es solo lectura.';
     $('wifi-st').innerText=d.wifiConectado?'CONECTADO ('+d.wifiSsid+')':'DESCONECTADO';
     $('wifi-st').style.color=d.wifiConectado?'#10b981':'#ef4444';
     $('wifi-ip').innerText=d.wifiIp;
@@ -264,11 +268,27 @@ a{color:#38bdf8;font-size:12px}
     <div class="r"><span class="m">Provisionado:</span><b id="s-prov">--</b></div>
     <div class="r"><span class="m">Tope de hardware:</span><b id="s-cap">--</b></div>
     <div class="r"><span class="m">Firmware:</span><b id="s-fw">--</b></div>
+    <div class="r"><span class="m">Modo:</span><b id="s-rol">--</b></div>
   </div>
   <div class="card">
     <label>Contraseña admin actual (obligatoria)</label><input type="password" id="admin">
+    <label>Modo de operación</label>
+    <select id="role" style="width:100%;padding:11px;border-radius:10px;border:1px solid rgba(56,189,248,.15);background:rgba(0,0,0,.3);color:#f8fafc;font-size:13px;margin:4px 0 6px">
+      <option value="esclavo">Esclavo de un maestro (unidad / venta de carga)</option>
+      <option value="individual">Individual: se conecta solo al servidor</option>
+    </select>
+    <div class="r" style="font-size:11px;color:#94a3b8;margin-bottom:12px">El cambio de modo aplica al reiniciar.</div>
+    <div id="srv-box">
+      <label>Servidor (modo individual)</label>
+      <div class="r"><span class="m">Estado:</span><b id="s-srv">--</b></div>
+      <div class="r" style="margin-bottom:8px"><span class="m">Servidor:</span><b id="s-host">--</b></div>
+      <label>Sitio (lo entrega el administrador)</label><input id="srvsite" placeholder="ej. casa-perez" autocomplete="off">
+      <label>Clave del servidor</label><input type="password" id="srvpass" placeholder="vacío = no cambiar" autocomplete="off">
+    </div>
+    <div id="lan-box">
     <label>ID de cargador (1-4)</label><input type="number" id="id" min="1" max="4">
     <label>Clave LAN (64 caracteres hex, la misma del maestro)</label><input type="password" id="key" autocomplete="off">
+    </div>
     <label>Tope de corriente del hardware (A)</label><input type="number" id="cap" min="6" max="48">
     <label>Nueva contraseña del AP Wi-Fi (mín. 8)</label><input type="password" id="appass">
     <label>Nueva contraseña admin (mín. 8)</label><input type="password" id="newadmin">
@@ -282,17 +302,25 @@ a{color:#38bdf8;font-size:12px}
 const $=id=>document.getElementById(id);
 try{$('admin').value=sessionStorage.getItem('pe_admin')||'';}catch(e){}
 function hdr(){return{'Authorization':'Basic '+btoa('admin:'+$('admin').value),'Content-Type':'application/x-www-form-urlencoded'};}
-function load(){fetch('/api').then(r=>r.json()).then(d=>{$('s-id').innerText=d.idCargador||'sin asignar';$('s-key').innerText=d.claveLan?'configurada':'FALTA';$('s-prov').innerText=d.provisionado?'SÍ':'NO';$('s-cap').innerText=(d.topeHwDa/10)+' A';$('s-fw').innerText=d.fw;});}
+let first=true;
+function showBoxes(){const ind=$('role').value==='individual';$('lan-box').style.display=ind?'none':'';}
+$('role').onchange=showBoxes;
+function load(){fetch('/api').then(r=>r.json()).then(d=>{$('s-id').innerText=d.idCargador||'sin asignar';$('s-key').innerText=d.claveLan?'configurada':'FALTA';$('s-prov').innerText=d.provisionado?'SÍ':'NO';$('s-cap').innerText=(d.topeHwDa/10)+' A';$('s-fw').innerText=d.fw;
+$('s-rol').innerText=d.rol+(d.rolGuardado!==d.rol?' (al reiniciar: '+d.rolGuardado+')':'');
+$('s-srv').innerText=d.servidor.estado+(d.servidor.claveGuardada?'':' · falta la clave');$('s-host').innerText=d.servidor.host||'--';
+if(first){first=false;$('role').value=d.rolGuardado;$('srvsite').value=d.servidor.sitio||'';showBoxes();}});}
 function guardar(){
   let p={};
-  if($('id').value)p.id=$('id').value;
-  if($('key').value)p.key=$('key').value.trim();
+  p.role=$('role').value;
+  if($('srvsite').value)p.srvsite=$('srvsite').value.trim().toLowerCase();
+  if($('srvpass').value)p.srvpass=$('srvpass').value;
+  if($('role').value!=='individual'){if($('id').value)p.id=$('id').value;if($('key').value)p.key=$('key').value.trim();}
   if($('cap').value)p.cap=$('cap').value;
   if($('appass').value)p.appass=$('appass').value;
   if($('newadmin').value)p.adminpass=$('newadmin').value;
   fetch('/setup',{method:'POST',headers:hdr(),body:new URLSearchParams(p)}).then(r=>r.text().then(t=>{
     $('msg').innerText=r.status==401?'Contraseña admin incorrecta':t;
-    if(r.ok){try{sessionStorage.setItem('pe_admin',p.adminpass||$('admin').value);}catch(e){}$('key').value='';load();}}));
+    if(r.ok){try{sessionStorage.setItem('pe_admin',p.adminpass||$('admin').value);}catch(e){}$('key').value='';$('srvpass').value='';load();}}));
 }
 function reiniciar(){if(confirm('¿Reiniciar el cargador?'))fetch('/reboot',{method:'POST',headers:hdr()}).then(r=>r.text()).then(t=>$('msg').innerText=t);}
 load();

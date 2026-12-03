@@ -8,6 +8,8 @@
 #include "ota.h"
 #include "pilot_hw.h"
 #include "web_ui.h"
+#include "../master/storage.h"
+#include "../master/uplink.h"
 
 namespace web {
 
@@ -102,7 +104,17 @@ void handleApi() {
     if (i) j += ',';
     j += app.history[i];
   }
-  j += "],\"fw\":\"" FW_VERSION "\"";
+  j += "]";
+  // Modo de operación y conexión al servidor (la del maestro interno).
+  j += ",\"rol\":\""; j += config_store::roleName(app.cfg.role); j += '"';
+  j += ",\"rolGuardado\":\""; j += config_store::roleName(app.cfg.roleNext); j += '"';
+  j += ",\"servidor\":{\"estado\":\"";
+  j += appIndividual() ? master::uplinkStateText() : "inactivo (modo esclavo)";
+  j += "\",\"host\":\""; j += jsonEscape(master::g_settings.mqttHost);
+  j += "\",\"sitio\":\""; j += jsonEscape(master::g_settings.siteId);
+  j += "\",\"claveGuardada\":"; j += b(master::g_settings.mqttPass[0] != '\0');
+  j += '}';
+  j += ",\"fw\":\"" FW_VERSION "\"";
   j += ",\"uptime\":"; j += static_cast<unsigned long>(millis() / 1000);
   j += '}';
   server.send(200, "application/json", j);
@@ -214,6 +226,39 @@ void handleSetup() {
   if (server.hasArg("appass")) {
     if (config_store::setApPass(app.cfg, server.arg("appass"))) msg += "Contraseña AP guardada (aplica al reiniciar). ";
     else { ok = false; msg += "Contraseña AP inválida (8-63). "; }
+  }
+  if (server.hasArg("role")) {
+    const String r = server.arg("role");
+    const uint8_t role = r == "individual" ? config_store::ROLE_INDIVIDUAL
+                         : r == "esclavo" ? config_store::ROLE_SLAVE : 0xFF;
+    if (role == 0xFF) { ok = false; msg += "Modo inválido. "; }
+    else if (app.session.active()) { ok = false; msg += "Hay una sesión activa: no se puede cambiar el modo. "; }
+    else if (role != app.cfg.roleNext) {
+      config_store::setRole(app.cfg, role);
+      msg += String("Modo ") + config_store::roleName(role) + " guardado: REINICIE el equipo para aplicarlo. ";
+    }
+  }
+  // Servidor del modo individual: sitio + clave (host/puerto/TLS/CA vienen de
+  // fábrica; los avanzados están en el panel :8080). Usuario MQTT = sitio.
+  if (server.hasArg("srvsite") || server.hasArg("srvpass")) {
+    master::Settings& st = master::g_settings;
+    const String site = server.hasArg("srvsite") ? server.arg("srvsite") : String(st.siteId);
+    const String pass = server.arg("srvpass");
+    bool okSite = site.length() > 0 && site.length() < sizeof(st.siteId);
+    for (size_t i = 0; okSite && i < site.length(); i++) {
+      const char ch = site[i];
+      okSite = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-';
+    }
+    if (!okSite) { ok = false; msg += "Sitio inválido (a-z, 0-9, -). "; }
+    else if (pass.length() >= sizeof(st.mqttPass)) { ok = false; msg += "Clave del servidor demasiado larga. "; }
+    else {
+      strlcpy(st.siteId, site.c_str(), sizeof(st.siteId));
+      strlcpy(st.mqttUser, site.c_str(), sizeof(st.mqttUser));
+      if (pass.length() > 0) strlcpy(st.mqttPass, pass.c_str(), sizeof(st.mqttPass));
+      master::saveSettings();
+      msg += appIndividual() ? "Servidor guardado: reiniciando para conectar. " : "Servidor guardado (se usa en modo individual). ";
+      if (appIndividual()) appScheduleReboot(1500);
+    }
   }
   if (server.hasArg("adminpass")) {
     if (config_store::setAdminPass(app.cfg, server.arg("adminpass"))) msg += "Contraseña admin cambiada. ";
