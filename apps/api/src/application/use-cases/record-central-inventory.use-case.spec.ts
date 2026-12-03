@@ -1,5 +1,5 @@
 import { RecordCentralInventoryUseCase } from "./record-central-inventory.use-case";
-import { FakeChargerRepository, FakeClock, FakeSiteRepository } from "../test-support/fakes";
+import { FakeChargerRepository, FakeClock, FakeOtaDeploymentRepository, FakeSiteRepository } from "../test-support/fakes";
 
 const SITE_ID = "site-1";
 const NOW = new Date("2026-01-01T10:00:00.000Z");
@@ -21,8 +21,10 @@ function makeSut() {
   for (const chargerId of [1, 2]) {
     chargerRepo.seed({ id: `c${chargerId}`, siteId: SITE_ID, chargerId, userId: null, maxCurrentMa: 16_000, status: "enabled" });
   }
-  const useCase = new RecordCentralInventoryUseCase(siteRepo, chargerRepo, clock);
-  return { useCase, siteRepo, chargerRepo };
+  const deploymentRepo = new FakeOtaDeploymentRepository();
+  deploymentRepo.releaseVersions.set("rel-211", "2.1.1");
+  const useCase = new RecordCentralInventoryUseCase(siteRepo, chargerRepo, clock, deploymentRepo);
+  return { useCase, siteRepo, chargerRepo, deploymentRepo };
 }
 
 describe("RecordCentralInventoryUseCase", () => {
@@ -85,5 +87,44 @@ describe("RecordCentralInventoryUseCase", () => {
 
     expect(siteRepo.fwVersionUpdates).toEqual([]);
     expect(chargerRepo.inventory.size).toBe(0);
+  });
+
+  // El "success" del cargador es un único datagrama justo antes de reiniciar:
+  // si se pierde, el despliegue quedaría "downloading" para siempre aunque el
+  // equipo ya corra la versión nueva. El inventario lo reconcilia.
+  it("completes an open charger deployment when the inventory shows the target version running", async () => {
+    const { useCase, deploymentRepo } = makeSut();
+    const [d1, d2] = await deploymentRepo.createBatch({ siteId: SITE_ID, releaseId: "rel-211", target: "charger", chargerIds: [1, 2] });
+    await deploymentRepo.updateState(d1.id, { state: "downloading", progressPct: 90, errorCode: 0, reportedVersion: "2.1.0" });
+
+    await useCase.execute("test-site", {
+      chargers: [
+        { chargerId: 1, online: true, fwVersion: "2.1.1" },
+        { chargerId: 2, online: true, fwVersion: "2.1.0" },
+      ],
+    });
+
+    const rows = await deploymentRepo.findByOtaId(d1.otaId);
+    expect(rows.find((r) => r.id === d1.id)).toEqual(expect.objectContaining({ state: "success", progressPct: 100, reportedVersion: "2.1.1" }));
+    expect(rows.find((r) => r.id === d2.id)?.state).toBe("pending");
+  });
+
+  it("completes an open central deployment when the central reports the target version", async () => {
+    const { useCase, deploymentRepo } = makeSut();
+    const [d] = await deploymentRepo.createBatch({ siteId: SITE_ID, releaseId: "rel-211", target: "central", chargerIds: [null] });
+
+    await useCase.execute("test-site", { centralFwVersion: "2.1.1", chargers: [] });
+
+    expect((await deploymentRepo.findByOtaId(d.otaId))[0]).toEqual(expect.objectContaining({ state: "success", reportedVersion: "2.1.1" }));
+  });
+
+  it("never rewrites a terminal deployment (a rollback stays failed)", async () => {
+    const { useCase, deploymentRepo } = makeSut();
+    const [d] = await deploymentRepo.createBatch({ siteId: SITE_ID, releaseId: "rel-211", target: "charger", chargerIds: [1] });
+    await deploymentRepo.updateState(d.id, { state: "failed", progressPct: 100, errorCode: -7, reportedVersion: "2.1.0" });
+
+    await useCase.execute("test-site", { chargers: [{ chargerId: 1, online: true, fwVersion: "2.1.1" }] });
+
+    expect((await deploymentRepo.findByOtaId(d.otaId))[0].state).toBe("failed");
   });
 });

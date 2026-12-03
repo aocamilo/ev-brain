@@ -353,6 +353,17 @@ void otaLoop() {
 
   for (uint8_t id = 1; id <= MAX_CHARGERS; id++) {
     RelayJob& r = s_relay[id];
+    // El "success" del cargador es un único datagrama antes de reiniciar y
+    // puede perderse. Si su telemetría ya muestra la versión destino, terminó bien.
+    if (r.active && r.gotStatus && chargerOnline(id) && r.payload.version[0] != '\0' &&
+        strncmp(g_chargers[id].tel.fw_version, r.payload.version, FW_VERSION_LEN) == 0) {
+      r.active = false;
+      r.lastState = static_cast<uint8_t>(OtaState::SUCCESS);
+      Serial.printf("[OTA] Cargador %u ya corre %s: despliegue %lu completado\n", id, r.payload.version,
+                    (unsigned long)r.otaId);
+      publishStatus(r.otaId, false, id, "success", 100, 0, g_chargers[id].tel.fw_version);
+      continue;
+    }
     if (!r.active || r.gotStatus || since(r.lastSendMs) < OTA_RELAY_RETRY_MS) continue;
     if (r.tries >= OTA_RELAY_MAX_TRIES) {
       r.active = false;

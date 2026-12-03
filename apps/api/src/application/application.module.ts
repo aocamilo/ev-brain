@@ -166,8 +166,9 @@ import { GetFirmwareDownloadUseCase } from "./use-cases/get-firmware-download.us
     },
     {
       provide: RecordCentralInventoryUseCase,
-      useFactory: (siteRepo, chargerRepo, clock) => new RecordCentralInventoryUseCase(siteRepo, chargerRepo, clock),
-      inject: [SITE_REPOSITORY, CHARGER_REPOSITORY, CLOCK],
+      useFactory: (siteRepo, chargerRepo, clock, deploymentRepo) =>
+        new RecordCentralInventoryUseCase(siteRepo, chargerRepo, clock, deploymentRepo),
+      inject: [SITE_REPOSITORY, CHARGER_REPOSITORY, CLOCK, OTA_DEPLOYMENT_REPOSITORY],
     },
     {
       provide: ListOtaDeploymentsUseCase,
