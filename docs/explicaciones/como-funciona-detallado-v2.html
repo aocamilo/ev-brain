@@ -1,0 +1,1251 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PINTU EV × ev-brain — Cómo funciona todo</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2314212b'/%3E%3Cpath d='M36 8 18 36h12l-4 20 20-30H34l2-18Z' fill='%23e08a4f'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --font-body: 'IBM Plex Sans', system-ui, sans-serif;
+    --font-mono: 'IBM Plex Mono', 'SF Mono', Consolas, monospace;
+
+    --bg: #f4f2ec;
+    --surface: #fbfaf6;
+    --surface-2: #ecebe3;
+    --border: rgba(20, 33, 43, 0.12);
+    --grid: rgba(43, 95, 138, 0.07);
+    --text: #14212b;
+    --text-dim: #566670;
+
+    --copper: #b4561f;
+    --copper-dim: rgba(180, 86, 31, 0.10);
+    --green: #1f7a4d;
+    --green-dim: rgba(31, 122, 77, 0.10);
+    --blue: #2b5f8a;
+    --blue-dim: rgba(43, 95, 138, 0.10);
+    --amber: #a87300;
+    --amber-dim: rgba(168, 115, 0, 0.11);
+    --danger: #b42318;
+    --danger-dim: rgba(180, 35, 24, 0.09);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e1519;
+      --surface: #151f25;
+      --surface-2: #1b272e;
+      --border: rgba(231, 236, 233, 0.10);
+      --grid: rgba(111, 168, 214, 0.06);
+      --text: #e5ebe8;
+      --text-dim: #93a6ab;
+
+      --copper: #e08a4f;
+      --copper-dim: rgba(224, 138, 79, 0.14);
+      --green: #4fc38a;
+      --green-dim: rgba(79, 195, 138, 0.13);
+      --blue: #6fa8d6;
+      --blue-dim: rgba(111, 168, 214, 0.13);
+      --amber: #e2b24a;
+      --amber-dim: rgba(226, 178, 74, 0.13);
+      --danger: #f07067;
+      --danger-dim: rgba(240, 112, 103, 0.13);
+    }
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+  body {
+    background-color: var(--bg);
+    background-image:
+      linear-gradient(var(--grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 28px 28px;
+    color: var(--text);
+    font-family: var(--font-body);
+    font-size: 15px;
+    line-height: 1.6;
+    min-height: 100vh;
+  }
+  code, .mono { font-family: var(--font-mono); }
+  code {
+    font-size: 0.86em;
+    background: var(--blue-dim);
+    color: var(--blue);
+    padding: 1px 5px;
+    border-radius: 3px;
+    overflow-wrap: anywhere;
+  }
+  a { color: var(--blue); }
+  :focus-visible { outline: 2px solid var(--copper); outline-offset: 2px; border-radius: 3px; }
+
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  .animate { animation: fadeUp 0.45s ease-out both; animation-delay: calc(var(--i, 0) * 0.06s); }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0ms !important; transition-duration: 0.01ms !important; }
+    html { scroll-behavior: auto; }
+  }
+
+  /* ---------- NAV ---------- */
+  .topnav {
+    position: sticky; top: 0; z-index: 50;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+  }
+  .topnav__inner {
+    max-width: 1180px; margin: 0 auto; padding: 0 24px;
+    display: flex; align-items: center; gap: 18px; height: 56px;
+  }
+  .brand { font-family: var(--font-mono); font-weight: 600; font-size: 13px; letter-spacing: 0.04em; white-space: nowrap; color: var(--copper); }
+  .topnav__links { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+  .topnav__links::-webkit-scrollbar { display: none; }
+  .topnav__links a {
+    font-family: var(--font-mono); font-size: 12px; color: var(--text-dim); text-decoration: none;
+    padding: 6px 9px; border-radius: 5px; white-space: nowrap;
+  }
+  .topnav__links a:hover, .topnav__links a.is-active { color: var(--text); background: var(--surface-2); }
+
+  /* ---------- LAYOUT ---------- */
+  .page { max-width: 1180px; margin: 0 auto; padding: 40px 24px 96px; }
+  section.block { margin-top: 72px; }
+  .eyebrow {
+    font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--copper); margin-bottom: 8px;
+  }
+  h1 { font-size: clamp(30px, 4.6vw, 50px); line-height: 1.08; font-weight: 700; letter-spacing: -0.02em; text-wrap: balance; max-width: 20ch; }
+  h2 { font-size: clamp(23px, 2.6vw, 30px); line-height: 1.2; font-weight: 700; letter-spacing: -0.01em; text-wrap: balance; margin-bottom: 10px; }
+  h3 { font-size: 17px; font-weight: 600; margin-bottom: 6px; text-wrap: balance; }
+  .lede { font-size: 18px; color: var(--text-dim); max-width: 68ch; margin-top: 16px; }
+  .prose { max-width: 70ch; color: var(--text-dim); }
+  .prose p + p { margin-top: 10px; }
+  .prose strong, .card strong, td strong { color: var(--text); }
+
+  /* ---------- HERO ---------- */
+  .hero { display: grid; grid-template-columns: 1.35fr 1fr; gap: 40px; align-items: end; }
+  .hero > * { min-width: 0; }
+  .kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  .kpi { background: var(--surface); padding: 14px 16px; }
+  .kpi__v { font-family: var(--font-mono); font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); }
+  .kpi__v small { font-size: 13px; color: var(--text-dim); font-weight: 500; margin-left: 2px; }
+  .kpi__l { font-size: 12.5px; color: var(--text-dim); line-height: 1.35; margin-top: 2px; }
+
+  .summary-strip { margin-top: 36px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .summary-strip > * { min-width: 0; }
+  .sum { border-top: 3px solid var(--c, var(--copper)); background: var(--surface); border-radius: 0 0 10px 10px; padding: 16px 18px; border-left: 1px solid var(--border); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+  .sum h3 { display: flex; align-items: baseline; gap: 8px; }
+  .sum h3 span { font-family: var(--font-mono); font-size: 11px; color: var(--text-dim); font-weight: 500; }
+  .sum p { font-size: 14px; color: var(--text-dim); }
+
+  /* ---------- CARDS ---------- */
+  .grid { display: grid; gap: 14px; }
+  .grid > * { min-width: 0; }
+  .g2 { grid-template-columns: repeat(2, 1fr); }
+  .g3 { grid-template-columns: repeat(3, 1fr); }
+  .g4 { grid-template-columns: repeat(4, 1fr); }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; overflow-wrap: break-word; }
+  .card p, .card li { font-size: 14px; color: var(--text-dim); }
+  .card ul { padding-left: 18px; display: grid; gap: 4px; margin-top: 6px; }
+  .card--recessed { background: var(--surface-2); }
+  .tag { display: inline-block; font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; padding: 2px 7px; border-radius: 4px; margin-bottom: 8px; }
+  .tag--copper { background: var(--copper-dim); color: var(--copper); }
+  .tag--green { background: var(--green-dim); color: var(--green); }
+  .tag--blue { background: var(--blue-dim); color: var(--blue); }
+  .tag--amber { background: var(--amber-dim); color: var(--amber); }
+  .tag--danger { background: var(--danger-dim); color: var(--danger); }
+
+  .section-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; margin-bottom: 22px; align-items: end; }
+
+  /* ---------- DIAGRAMS ---------- */
+  figure { margin: 0; }
+  figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 8px; max-width: 80ch; }
+  figcaption strong { color: var(--text); }
+  .diagram-shell { position: relative; margin-top: 6px; }
+  .diagram-shell__hint { font-family: var(--font-mono); font-size: 11px; color: var(--text-dim); margin-bottom: 6px; opacity: 0.75; }
+  .mermaid-wrap {
+    position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    padding: 0; overflow: hidden; min-height: 380px; cursor: grab;
+  }
+  .mermaid-wrap.is-panning { cursor: grabbing; user-select: none; }
+  .zoom-controls {
+    position: absolute; top: 8px; right: 8px; display: flex; gap: 2px; z-index: 10; align-items: center;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 2px;
+  }
+  .zoom-controls button {
+    width: 28px; height: 28px; border: none; background: transparent; color: var(--text-dim);
+    font-family: var(--font-mono); font-size: 13px; cursor: pointer; border-radius: 4px;
+  }
+  .zoom-controls button:hover { background: var(--surface-2); color: var(--text); }
+  .zoom-label { font-family: var(--font-mono); font-size: 10px; color: var(--text-dim); padding: 0 6px; white-space: nowrap; }
+  .mermaid-viewport { position: relative; overflow: hidden; width: 100%; height: 100%; min-height: 300px; }
+  .mermaid-canvas { position: absolute; top: 0; left: 0; }
+  .mermaid .nodeLabel { font-family: var(--font-body) !important; font-size: 15px !important; }
+  .mermaid .edgeLabel { font-family: var(--font-mono) !important; font-size: 12px !important; }
+  .mermaid .messageText, .mermaid .noteText, .mermaid .labelText, .mermaid .loopText { font-family: var(--font-body) !important; }
+
+  /* ---------- TABLES ---------- */
+  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  caption { text-align: left; padding: 12px 16px 0; font-size: 13px; color: var(--text-dim); caption-side: top; }
+  th { text-align: left; font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-dim); padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface-2); white-space: nowrap; }
+  td { padding: 11px 16px; border-bottom: 1px solid var(--border); vertical-align: top; color: var(--text-dim); overflow-wrap: break-word; }
+  tr:last-child td { border-bottom: none; }
+  td:first-child { color: var(--text); }
+  .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .pill { display: inline-block; font-family: var(--font-mono); font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 99px; white-space: nowrap; }
+  .pill--in { background: var(--blue-dim); color: var(--blue); }
+  .pill--out { background: var(--copper-dim); color: var(--copper); }
+  .pill--ok { background: var(--green-dim); color: var(--green); }
+  .pill--warn { background: var(--amber-dim); color: var(--amber); }
+  .pill--bad { background: var(--danger-dim); color: var(--danger); }
+  .group-row td { background: var(--surface-2); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-dim); padding: 7px 16px; }
+
+  /* ---------- BYTE STRIP ---------- */
+  .bytes { display: flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
+  .bytes > div { padding: 10px 8px; border-right: 1px solid var(--border); min-width: 0; text-align: center; }
+  .bytes > div:last-child { border-right: none; }
+  .bytes .b-name { font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+  .bytes .b-size { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-dim); }
+  .bytes .hdr { background: var(--blue-dim); }
+  .bytes .pay { background: var(--green-dim); }
+  .bytes .mac { background: var(--copper-dim); }
+  .bytes-legend { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 8px; font-family: var(--font-mono); font-size: 11px; color: var(--text-dim); }
+  .bytes-legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; background: var(--sw); }
+
+  /* ---------- LOAD BARS ---------- */
+  .budget { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 20px; }
+  .bar-row { display: grid; grid-template-columns: 120px minmax(0, 1fr) 92px; gap: 12px; align-items: center; margin-top: 12px; }
+  .bar-row__label { font-size: 13.5px; }
+  .bar-row__label small { display: block; font-family: var(--font-mono); font-size: 11px; color: var(--text-dim); }
+  .track { position: relative; height: 22px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
+  .fill-req { position: absolute; inset: 0 auto 0 0; background: repeating-linear-gradient(135deg, var(--copper-dim) 0 6px, transparent 6px 12px); border-right: 2px dashed var(--copper); }
+  .fill-floor { position: absolute; inset: 0 auto 0 0; background: var(--blue); opacity: 0.85; }
+  .fill-share { position: absolute; top: 0; bottom: 0; background: var(--green); opacity: 0.85; }
+  .bar-row__val { font-family: var(--font-mono); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
+  .bar-row__val small { display: block; font-size: 10.5px; color: var(--text-dim); }
+  .formula { font-family: var(--font-mono); font-size: 13.5px; background: var(--surface-2); border-radius: 8px; padding: 14px 16px; overflow-x: auto; white-space: pre; color: var(--text); line-height: 1.7; }
+
+  /* ---------- STEPS ---------- */
+  .steps { counter-reset: s; display: grid; gap: 10px; }
+  .step { counter-increment: s; display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 18px; }
+  .step::before { content: counter(s, decimal-leading-zero); font-family: var(--font-mono); font-weight: 600; color: var(--copper); font-size: 14px; padding-top: 1px; }
+  .step p { font-size: 14px; color: var(--text-dim); }
+  .step pre { margin-top: 8px; font-family: var(--font-mono); font-size: 12.5px; background: var(--surface-2); border-radius: 6px; padding: 10px 12px; overflow-x: auto; color: var(--text); }
+
+  .callout { border-left: 3px solid var(--c, var(--copper)); background: var(--surface); border-radius: 0 10px 10px 0; padding: 14px 18px; font-size: 14px; color: var(--text-dim); border-top: 1px solid var(--border); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+  .callout strong { color: var(--text); }
+
+  details.more { margin-top: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+  details.more summary { cursor: pointer; padding: 12px 18px; font-weight: 600; font-size: 14px; list-style: none; }
+  details.more summary::before { content: "▸"; display: inline-block; margin-right: 8px; color: var(--copper); transition: transform .15s; }
+  details.more[open] summary::before { transform: rotate(90deg); }
+  details.more > div { padding: 0 18px 16px; }
+
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 8px; font-family: var(--font-mono); font-size: 11px; color: var(--text-dim); }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -2px; }
+
+  footer { margin-top: 80px; padding-top: 20px; border-top: 1px solid var(--border); font-family: var(--font-mono); font-size: 12px; color: var(--text-dim); display: flex; flex-wrap: wrap; gap: 8px 24px; }
+
+  @media (max-width: 960px) {
+    .hero, .section-head { grid-template-columns: 1fr; gap: 20px; }
+    .g3, .g4 { grid-template-columns: repeat(2, 1fr); }
+    .summary-strip { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 640px) {
+    .page { padding: 24px 16px 64px; }
+    .topnav__inner { padding: 0 16px; }
+    .g2, .g3, .g4 { grid-template-columns: 1fr; }
+    .bytes { flex-wrap: wrap; }
+    .bytes > div { flex: 1 1 30% !important; border-bottom: 1px solid var(--border); }
+    .bar-row { grid-template-columns: 1fr; gap: 4px; }
+    .bar-row__val { text-align: left; }
+    .kpis { grid-template-columns: 1fr 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="topnav" aria-label="Secciones">
+  <div class="topnav__inner">
+    <span class="brand">PINTU EV × ev-brain</span>
+    <div class="topnav__links">
+      <a href="#panorama">Panorama</a>
+      <a href="#equipos">Equipos</a>
+      <a href="#lan">Protocolo LAN</a>
+      <a href="#mqtt">MQTT</a>
+      <a href="#carga">Una carga</a>
+      <a href="#estados">Estados</a>
+      <a href="#reparto">Reparto</a>
+      <a href="#cobro">Cobro</a>
+      <a href="#fallas">Fallas</a>
+      <a href="#seguridad">Seguridad</a>
+      <a href="#ota">OTA</a>
+      <a href="#v1v2">v1 → v2</a>
+      <a href="#probar">Probar</a>
+      <a href="#estado">Estado</a>
+    </div>
+  </div>
+</nav>
+
+<main class="page">
+
+  <!-- ================= HERO ================= -->
+  <header class="hero">
+    <div class="animate" style="--i:0">
+      <p class="eyebrow">Explicación del sistema · firmware v2 + servidor</p>
+      <h1>Cómo un clic en la PWA termina cerrando un relé de 32 A</h1>
+      <p class="lede">
+        El residente pide la carga en la app. El <strong>servidor</strong> valida su saldo y la autoriza por MQTT.
+        El <strong>maestro</strong> del conjunto la reparte entre los cargadores por la WiFi local. Cada <strong>cargador</strong>
+        habla J1772 con el carro y mide la energía real. Al final, el servidor cobra exactamente lo que se midió, una sola vez.
+      </p>
+    </div>
+    <div class="kpis animate" style="--i:1" aria-label="Cifras clave del sistema">
+      <div class="kpi"><div class="kpi__v">250<small>ms</small></div><div class="kpi__l">el maestro reenvía el estado deseado a cada cargador</div></div>
+      <div class="kpi"><div class="kpi__v">3<small>s</small></div><div class="kpi__l">sin órdenes válidas → el cargador corta solo (watchdog)</div></div>
+      <div class="kpi"><div class="kpi__v">5<small>min</small></div><div class="kpi__l">ventana para retomar la misma sesión sin perder energía</div></div>
+      <div class="kpi"><div class="kpi__v">5<small>s</small></div><div class="kpi__l">telemetría agregada al servidor (binario + detalle JSON)</div></div>
+    </div>
+  </header>
+
+  <div class="summary-strip">
+    <div class="sum animate" style="--i:2; --c: var(--blue)">
+      <h3>Servidor <span>apps/api · apps/web</span></h3>
+      <p>Decide <strong>quién</strong> puede cargar y <strong>cuánto</strong> (saldo → cuota en Wh). Cobra al recibir <code>finished</code>. Distribuye firmware.</p>
+    </div>
+    <div class="sum animate" style="--i:3; --c: var(--copper)">
+      <h3>Maestro <span>src/master · ESP32-S3</span></h3>
+      <p>Traduce MQTT ↔ LAN. Abre una sesión con <code>session_id</code> propio, reparte la corriente del sitio y reporta inicio y fin.</p>
+    </div>
+    <div class="sum animate" style="--i:4; --c: var(--green)">
+      <h3>Cargador <span>src/charger · ESP32-S3</span></h3>
+      <p>Es la última palabra en seguridad: PWM del Control Pilot, relé, PZEM, cuota, sobrecorriente y watchdog. Funciona aunque todo lo demás falle.</p>
+    </div>
+  </div>
+
+  <!-- ================= PANORAMA ================= -->
+  <section class="block" id="panorama">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">01 · Panorama</p>
+        <h2>Tres capas, dos protocolos, una sola fuente de verdad por tramo</h2>
+      </div>
+      <p class="prose">Entre servidor y maestro se habla <strong>MQTT</strong>, el mismo contrato que la central MicroPython (<code>docs/20</code>). Entre maestro y cargadores se habla <strong>UDP firmado</strong> por la WiFi del conjunto (<code>lib/pintuev_proto</code>). Los cargadores solo salen a internet para descargar firmware.</p>
+    </div>
+    <figure>
+      <div class="diagram-shell" role="img" aria-label="Diagrama de arquitectura: PWA y Admin hablan REST con la API; la API usa Postgres y publica en el broker MQTT; el maestro se conecta al broker y controla por UDP a los cargadores, que controlan el vehículo y leen el medidor PZEM.">
+        <p class="diagram-shell__hint">Ctrl/Cmd + rueda para zoom · arrastrar para mover · doble clic para ajustar</p>
+        <div class="mermaid-wrap">
+          <div class="zoom-controls">
+            <button type="button" data-action="zoom-in" title="Acercar">+</button>
+            <button type="button" data-action="zoom-out" title="Alejar">&minus;</button>
+            <button type="button" data-action="zoom-fit" title="Ajustar">&#8634;</button>
+            <button type="button" data-action="zoom-one" title="Tamaño real">1:1</button>
+            <button type="button" data-action="zoom-expand" title="Abrir en pestaña">&#x26F6;</button>
+            <span class="zoom-label">Cargando…</span>
+          </div>
+          <div class="mermaid-viewport"><div class="mermaid mermaid-canvas"></div></div>
+        </div>
+        <script type="text/plain" class="diagram-source">
+---
+config:
+  layout: dagre
+---
+flowchart LR
+  subgraph NUBE["Servidor ev-brain"]
+    PWA["PWA residente<br/>iniciar / parar / saldo"]
+    ADM["Admin web<br/>sitio · cargadores · firmware"]
+    API["API NestJS<br/>casos de uso hexagonales"]
+    DB[("Postgres<br/>sesiones · saldo · OTA")]
+    MQ["Broker MQTT<br/>Mosquitto / EMQX"]
+    WOMPI["Wompi<br/>recargas de saldo"]
+    FW[("Binarios de firmware<br/>disco · links firmados")]
+  end
+  subgraph SITIO["Conjunto residencial · WiFi local"]
+    M["MAESTRO ESP32-S3<br/>sesiones · reparto · puente MQTT↔LAN"]
+    C1["CARGADOR 1 ESP32-S3<br/>J1772 · relé · cuota · watchdog"]
+    CN["Cargadores 2..4<br/>mismo firmware"]
+    PZ["PZEM-004T<br/>V · I · P · kWh · FP"]
+    EV["Vehículo"]
+  end
+  PWA -->|"REST /me/charger/start · stop"| API
+  ADM -->|"REST /admin/..."| API
+  WOMPI -->|"webhook + verify"| API
+  API -->|"Prisma"| DB
+  API -->|"guarda .bin + sha256"| FW
+  API <-->|"pub/sub sites/site/..."| MQ
+  MQ <-->|"QoS 1 · LWT · retained"| M
+  M -->|"CMD cada 250 ms · UDP 8889"| C1
+  C1 -->|"TELEMETRY cada 1 s · UDP 8888"| M
+  M -->|"CMD"| CN
+  CN -->|"TELEMETRY"| M
+  PZ -->|"Modbus no bloqueante"| C1
+  C1 -->|"PWM 1 kHz en CP + relé"| EV
+  EV -->|"tensión CP 12 / 9 / 6 V"| C1
+  C1 -.->|"descarga OTA HTTP firmado"| FW
+  M -.->|"descarga OTA"| FW
+        </script>
+      </div>
+      <figcaption><strong>El servidor nunca habla con un cargador directamente</strong>; todo pasa por el maestro. La única excepción es la descarga del <code>.bin</code> en un OTA, autorizada por un hash que sí viajó por el maestro.</figcaption>
+    </figure>
+  </section>
+
+  <!-- ================= EQUIPOS ================= -->
+  <section class="block" id="equipos">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">02 · Los equipos</p>
+        <h2>Qué hace cada pieza y qué no le toca</h2>
+      </div>
+      <p class="prose">La regla de diseño: <strong>cada capa puede caerse sin dejar un relé cerrado sin control</strong>. Por eso la seguridad eléctrica vive en el cargador, la lógica de sesiones en el maestro y el dinero en el servidor.</p>
+    </div>
+    <div class="grid g3">
+      <article class="card">
+        <span class="tag tag--blue">Servidor</span>
+        <h3>API + Admin + PWA</h3>
+        <ul>
+          <li><strong>AuthorizeCharge</strong>: revisa saldo y estado del cargador, calcula <code>quota_wh</code> y abre la sesión en BD.</li>
+          <li><strong>StopCharge</strong>: publica <code>commands/stop</code>.</li>
+          <li><strong>SettleChargingSession</strong>: costo = Wh × tarifa (con tope en el saldo), debita y crea <code>WalletTransaction</code>.</li>
+          <li><strong>PublishSiteConfig</strong>: <code>central/config</code> retained (límite del sitio, factor de seguridad, tarifa).</li>
+          <li><strong>Telemetría, inventario y OTA</strong>: versiones, estado en vivo y despliegues.</li>
+        </ul>
+      </article>
+      <article class="card">
+        <span class="tag tag--copper">Maestro</span>
+        <h3>Central del conjunto</h3>
+        <ul>
+          <li>Cliente MQTT (espMqttClient) en su <strong>propia tarea</strong>, para que un reconnect no frene el envío de CMD.</li>
+          <li>Crea un <code>session_id</code> aleatorio por autorización y lo guarda en NVS para sobrevivir a reinicios.</li>
+          <li>Reparte la corriente del sitio cada 1 s.</li>
+          <li>Publica <code>plugged</code>, <code>started</code>, <code>finished</code> y telemetría. Los <code>finished</code> pasan por un outbox persistente hasta recibir el PUBACK.</li>
+          <li>Panel web en <code>pintuev.local</code> con Basic auth. Genera la <code>lan_key</code> del sitio.</li>
+        </ul>
+      </article>
+      <article class="card">
+        <span class="tag tag--green">Cargador</span>
+        <h3>EVSE J1772</h3>
+        <ul>
+          <li>Máquina de estados A / B1 / B2 / C / FAULT leyendo el pico del CP. Debounce de 30 ms.</li>
+          <li>PWM de 1 kHz con duty = A / 0,6 %. Cierra el relé 100 ms después de entrar en C.</li>
+          <li>Energía en Wh desde el PZEM. Si el PZEM falla, la estima y lo marca.</li>
+          <li>Corta solo por cuota, por sobrecorriente o si pasan 3 s sin órdenes del maestro.</li>
+          <li><strong>GPIO 9</strong>: a GND = wallbox autónomo · al aire = esclavo del maestro.</li>
+        </ul>
+      </article>
+    </div>
+
+    <details class="more">
+      <summary>Pines del cargador y colores del LED</summary>
+      <div class="grid g2">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Pin</th><th>Función</th></tr></thead>
+            <tbody>
+              <tr><td class="num">GPIO 4</td><td>PWM del Control Pilot (salida directa, no invertida)</td></tr>
+              <tr><td class="num">GPIO 5</td><td>Relé / contactor (activo en LOW = cerrado)</td></tr>
+              <tr><td class="num">GPIO 8</td><td>ADC del Control Pilot</td></tr>
+              <tr><td class="num">GPIO 9</td><td>Selector de modo (pull-up)</td></tr>
+              <tr><td class="num">GPIO 13 / 14</td><td>PZEM RX / TX (Serial1, 9600)</td></tr>
+              <tr><td class="num">GPIO 48</td><td>LED RGB WS2812</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>LED</th><th>Significa</th></tr></thead>
+            <tbody>
+              <tr><td>Verde fijo</td><td>Cargando, relé cerrado</td></tr>
+              <tr><td>Verde parpadeando</td><td>Sesión abierta sin entregar energía (pausa o esperando)</td></tr>
+              <tr><td>Naranja</td><td>Carro conectado, sin sesión</td></tr>
+              <tr><td>Cian / Azul</td><td>Standby: esclavo OK / autónomo</td></tr>
+              <tr><td>Rojo parpadeando</td><td>Watchdog: sin maestro</td></tr>
+              <tr><td>Rojo fijo</td><td>Sobrecorriente o falla de CP</td></tr>
+              <tr><td>Magenta / Amarillo</td><td>Sin provisionar / OTA en curso</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </details>
+  </section>
+
+  <!-- ================= LAN ================= -->
+  <section class="block" id="lan">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">03 · Protocolo LAN v2</p>
+        <h2>Cada trama UDP viene firmada y no se puede reenviar</h2>
+      </div>
+      <p class="prose">En la v1, cualquiera en la WiFi podía mandar 3 bytes y autorizar una carga gratis. Ahora cada trama lleva un HMAC-SHA256 con la <code>lan_key</code> del sitio (32 bytes en NVS). Además, cada emisor numera sus tramas con <code>(boot_ctr, seq)</code> estrictamente creciente, así una trama capturada no sirve para repetirla.</p>
+    </div>
+
+    <figure>
+      <div class="bytes" role="img" aria-label="Estructura de la trama: 16 bytes de encabezado, payload variable y 8 bytes de HMAC">
+        <div class="hdr" style="flex:2"><div class="b-name">magic 'PE'</div><div class="b-size">u16</div></div>
+        <div class="hdr" style="flex:1"><div class="b-name">ver=2</div><div class="b-size">u8</div></div>
+        <div class="hdr" style="flex:1"><div class="b-name">type</div><div class="b-size">u8</div></div>
+        <div class="hdr" style="flex:1"><div class="b-name">src</div><div class="b-size">u8</div></div>
+        <div class="hdr" style="flex:1"><div class="b-name">dst</div><div class="b-size">u8</div></div>
+        <div class="hdr" style="flex:2"><div class="b-name">boot_ctr</div><div class="b-size">u16</div></div>
+        <div class="hdr" style="flex:3"><div class="b-name">seq</div><div class="b-size">u32</div></div>
+        <div class="hdr" style="flex:2"><div class="b-name">len</div><div class="b-size">u16</div></div>
+        <div class="hdr" style="flex:2"><div class="b-name">reserved</div><div class="b-size">u16</div></div>
+        <div class="pay" style="flex:6"><div class="b-name">payload</div><div class="b-size">CMD · TELEMETRY · OTA · OTA_STATUS</div></div>
+        <div class="mac" style="flex:4"><div class="b-name">hmac</div><div class="b-size">8 B · SHA-256 truncado</div></div>
+      </div>
+      <div class="bytes-legend">
+        <span style="--sw: var(--blue)">encabezado · 16 B</span>
+        <span style="--sw: var(--green)">payload · N B</span>
+        <span style="--sw: var(--copper)">firma · 8 B</span>
+      </div>
+      <figcaption><strong>Se firma el encabezado y el payload juntos</strong>, así no se puede cambiar el destino ni el número de secuencia de una trama válida. Es el mismo esquema que el ESP-NOW de <code>firmware/common/proto</code>.</figcaption>
+    </figure>
+
+    <div class="table-wrap" style="margin-top: 22px">
+      <table>
+        <caption>Los cuatro mensajes. El CMD es <strong>estado deseado</strong>, no un evento: se reenvía cada 250 ms y es idempotente.</caption>
+        <thead><tr><th>Tipo</th><th>Dirección</th><th>Contenido</th><th>Para qué</th></tr></thead>
+        <tbody>
+          <tr><td><code>CMD</code> 0x01</td><td><span class="pill pill--out">maestro → cargador</span></td><td><code>authorize</code>, <code>max_current_da</code>, <code>session_id</code>, <code>quota_wh</code></td><td>Un <code>session_id</code> nuevo abre sesión. <code>max_current_da</code> &lt; 60 = pausa sin cerrar la sesión.</td></tr>
+          <tr><td><code>TELEMETRY</code> 0x02</td><td><span class="pill pill--in">cargador → maestro</span></td><td>estado, flags, mV del CP, V, mA, W, FP, Wh total y de sesión, <code>last_session_id</code> + energía + motivo, fw</td><td>Cada 1 s. La última sesión terminada <strong>se sigue reportando</strong> hasta la siguiente, así el maestro no la pierde.</td></tr>
+          <tr><td><code>OTA</code> 0x03</td><td><span class="pill pill--out">maestro → cargador</span></td><td><code>ota_id</code>, <code>size</code>, <code>sha256</code>, versión, url</td><td>Orden de actualizar. El hash viaja firmado.</td></tr>
+          <tr><td><code>OTA_STATUS</code> 0x04</td><td><span class="pill pill--in">cargador → maestro</span></td><td>estado, %, código de error, versión</td><td>Progreso, que el maestro reenvía a MQTT.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="grid g3" style="margin-top: 14px">
+      <div class="card card--recessed"><h3>Anti-replay</h3><p>El <code>boot_ctr</code> se incrementa y persiste en cada arranque, y <code>seq</code> vuelve a 0. El receptor acepta solo valores <code>(boot, seq)</code> mayores al último visto de ese emisor, comparando primero boot y después seq.</p></div>
+      <div class="card card--recessed"><h3>Provisión</h3><p>El maestro genera la <code>lan_key</code> en su primer arranque y la muestra en su panel. Cada cargador recibe <code>setid N</code> + <code>setkey &lt;hex&gt;</code>. Sin clave, el cargador <strong>no entra</strong> en modo esclavo.</p></div>
+      <div class="card card--recessed"><h3>Un solo header</h3><p><code>pintuev_proto.h</code> lo compilan los dos firmwares. Así se evita el bug del esclavo 1, que tenía los structs copiados a mano y leía el PWM como si fueran amperios.</p></div>
+    </div>
+  </section>
+
+  <!-- ================= MQTT ================= -->
+  <section class="block" id="mqtt">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">04 · Contrato MQTT</p>
+        <h2>Todo vive bajo <code style="font-size:0.8em">sites/{site_id}/</code></h2>
+      </div>
+      <p class="prose">El broker es el único punto de encuentro entre servidor y maestro. Los tópicos de <strong>control</strong> usan QoS 1, porque perder una autorización o un stop implica dinero o seguridad. La <strong>telemetría</strong> usa QoS 0: si se pierde un lote, el siguiente lo compensa.</p>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Tópico</th><th>Dirección</th><th>QoS</th><th>Payload / uso</th></tr></thead>
+        <tbody>
+          <tr class="group-row"><td colspan="4">Presencia y configuración</td></tr>
+          <tr><td><code>central/status</code></td><td><span class="pill pill--in">maestro → srv</span></td><td class="num">1 · retained · LWT</td><td><code>{"state":"online","fw_version","uptime_s"}</code>. Si la conexión se cae, el broker publica solo <code>offline</code> (LWT).</td></tr>
+          <tr><td><code>central/config</code></td><td><span class="pill pill--out">srv → maestro</span></td><td class="num">1 · retained</td><td><code>max_site_current_ma</code>, <code>safety_factor</code>, <code>static_fallback_current_ma</code>, <code>tariff_per_kwh</code>. Le llega apenas se suscribe.</td></tr>
+          <tr class="group-row"><td colspan="4">Autorización y control</td></tr>
+          <tr><td><code>server/auth/response</code></td><td><span class="pill pill--out">srv → maestro</span></td><td class="num">1</td><td><code>{"charger_id","authorized":true,"max_current_ma","quota_wh"}</code> o <code>{"authorized":false,"reason"}</code>. Puede llegar sin request previo (PWA).</td></tr>
+          <tr><td><code>server/auth/request</code></td><td><span class="pill pill--in">maestro → srv</span></td><td class="num">1</td><td>Solo con <code>auto_request_on_plug</code> activado (por defecto apagado: se inicia desde la PWA).</td></tr>
+          <tr><td><code>server/commands/stop</code></td><td><span class="pill pill--out">srv → maestro</span></td><td class="num">1</td><td><code>{"charger_id","reason"}</code></td></tr>
+          <tr><td><code>central/sessions/events</code></td><td><span class="pill pill--in">maestro → srv</span></td><td class="num">1</td><td><code>plugged</code> · <code>unplugged</code> · <code>started</code> · <code>finished</code> (+ <code>session_id</code>, <code>total_energy_wh</code>, <code>reason</code>). <strong>Solo <code>finished</code> cobra.</strong></td></tr>
+          <tr class="group-row"><td colspan="4">Telemetría e inventario</td></tr>
+          <tr><td><code>central/telemetry/batch</code></td><td><span class="pill pill--in">maestro → srv</span></td><td class="num">0 · cada 5 s</td><td>Binario LE: <code>count u16</code> + N × <code>[charger_id u16, current_ma u16, energy_wh_delta u16]</code></td></tr>
+          <tr><td><code>central/telemetry/detail</code></td><td><span class="pill pill--in">maestro → srv</span></td><td class="num">0 · cada 5 s</td><td>Un JSON por cargador: estado, V del CP y de la red, A, W, FP, Wh, sesión, flags, modo, fw. Se ve en vivo en el admin.</td></tr>
+          <tr><td><code>central/inventory</code></td><td><span class="pill pill--in">maestro → srv</span></td><td class="num">1 · retained</td><td>Versión del maestro + cargadores <code>[{charger_id, online, fw_version, state, mode, ip}]</code>. Al cambiar algo y cada 60 s.</td></tr>
+          <tr class="group-row"><td colspan="4">Actualización remota</td></tr>
+          <tr><td><code>server/ota/command</code></td><td><span class="pill pill--out">srv → maestro</span></td><td class="num">1</td><td><code>{"ota_id","target":"central|charger","charger_id","version","url","sha256","size"}</code></td></tr>
+          <tr><td><code>central/ota/status</code></td><td><span class="pill pill--in">maestro → srv</span></td><td class="num">1</td><td><code>downloading</code> · <code>success</code> · <code>failed</code> · <code>rejected_busy</code> + <code>progress_pct</code>, <code>error_code</code>, <code>version</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="prose" style="margin-top: 12px; font-size: 14px">El <code>charger_id</code> del servidor es <strong>el mismo</strong> ID LAN del cargador (1..4). Por eso, al registrar cargadores en el admin hay que usar esos números.</p>
+  </section>
+
+  <!-- ================= CARGA ================= -->
+  <section class="block" id="carga">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">05 · Una carga de punta a punta</p>
+        <h2>Del botón "Iniciar" al débito en la billetera</h2>
+      </div>
+      <p class="prose">Este es el camino feliz. La autorización puede llegar <strong>antes</strong> de enchufar: el maestro abre la sesión igual y el cargador espera al carro. Si nadie enchufa en 10 min, la sesión se cierra con 0 Wh y motivo <code>auth_timeout</code>.</p>
+    </div>
+    <figure>
+      <div class="diagram-shell" role="img" aria-label="Diagrama de secuencia de una sesión de carga completa, desde enchufar el vehículo hasta la liquidación en el servidor.">
+        <p class="diagram-shell__hint">Ctrl/Cmd + rueda para zoom · arrastrar para mover · doble clic para ajustar</p>
+        <div class="mermaid-wrap">
+          <div class="zoom-controls">
+            <button type="button" data-action="zoom-in" title="Acercar">+</button>
+            <button type="button" data-action="zoom-out" title="Alejar">&minus;</button>
+            <button type="button" data-action="zoom-fit" title="Ajustar">&#8634;</button>
+            <button type="button" data-action="zoom-one" title="Tamaño real">1:1</button>
+            <button type="button" data-action="zoom-expand" title="Abrir en pestaña">&#x26F6;</button>
+            <span class="zoom-label">Cargando…</span>
+          </div>
+          <div class="mermaid-viewport"><div class="mermaid mermaid-canvas"></div></div>
+        </div>
+        <script type="text/plain" class="diagram-source">
+sequenceDiagram
+  autonumber
+  participant R as Residente (PWA)
+  participant A as API ev-brain
+  participant B as Broker MQTT
+  participant M as Maestro
+  participant C as Cargador
+  participant V as Vehículo
+  V->>C: enchufa: CP baja de 12 V a 9 V (A → B)
+  C->>M: TELEMETRY state=B (UDP firmado)
+  M->>B: sessions/events plugged
+  R->>A: POST /me/charger/start
+  A->>A: AuthorizeCharge: saldo → quota_wh, abre sesión en BD
+  A->>B: server/auth/response authorized, max_current_ma, quota_wh
+  B->>M: auth/response
+  M->>M: session_id aleatorio + reparto de corriente
+  loop cada 250 ms
+    M->>C: CMD authorize=1, max_current_da, session_id, quota_wh
+  end
+  C->>V: PWM 1 kHz, duty = A / 0,6 %
+  V->>C: pide energía: CP a 6 V (estado C)
+  C->>C: cierra relé tras 100 ms
+  M->>B: sessions/events started + session_id
+  B->>A: liga centralSessionId a la sesión abierta
+  loop cada 5 s
+    M->>B: telemetry/batch + telemetry/detail
+  end
+  R->>A: POST /me/charger/stop
+  A->>B: server/commands/stop
+  B->>M: stop
+  M->>C: CMD authorize=0 (misma session_id)
+  C->>C: abre relé · end_reason = USER_STOPPED
+  C->>M: TELEMETRY last_session_id + Wh de la sesión
+  M->>B: sessions/events finished session_id, total_energy_wh, reason
+  B->>A: SettleChargingSession
+  A->>A: costo = Wh × tarifa (tope: saldo) · debita + WalletTransaction
+        </script>
+      </div>
+      <figcaption><strong>La energía que se cobra la mide el cargador</strong>, y el servidor la recibe una sola vez en <code>finished</code>. La telemetría cada 5 s es para mostrar en vivo, no para cobrar.</figcaption>
+    </figure>
+
+    <div class="grid g4" style="margin-top: 16px">
+      <div class="card"><span class="tag tag--green">fin</span><h3>Desenchufe</h3><p>El carro vuelve a A después de haber estado en B/C: <code>UNPLUGGED</code>.</p></div>
+      <div class="card"><span class="tag tag--green">fin</span><h3>Cuota</h3><p>La energía de la sesión llega a <code>quota_wh</code> (lo que alcanza el saldo): <code>QUOTA_REACHED</code>.</p></div>
+      <div class="card"><span class="tag tag--danger">fin</span><h3>Sobrecorriente</h3><p>&gt; aplicada × 1,10 + 1 A por 2 s, o &gt; 40 A: <code>OVERCURRENT</code>, enclavada.</p></div>
+      <div class="card"><span class="tag tag--amber">fin</span><h3>Sin maestro</h3><p>Watchdog sin retorno en 5 min: <code>MASTER_LOST</code>. Si el cargador está offline &gt; 5 min: <code>charger_offline</code>.</p></div>
+    </div>
+  </section>
+
+  <!-- ================= ESTADOS ================= -->
+  <section class="block" id="estados">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">06 · Máquinas de estado del cargador</p>
+        <h2>Una para el enchufe, otra para el dinero</h2>
+      </div>
+      <p class="prose">Separarlas fue la corrección más importante. En la v1, la sesión <strong>era</strong> el estado C: si el carro pausaba la carga (C → B → C), la energía volvía a 0 y el maestro registraba un fin de sesión falso. Ahora la sesión depende de la <strong>autorización</strong> (<code>session_id</code>) y el estado J1772 solo decide si el relé está cerrado.</p>
+    </div>
+    <div class="grid g2">
+      <figure>
+        <div class="diagram-shell" role="img" aria-label="Máquina de estados J1772: A standby, B1 handshake, B2 listo con PWM, C cargando con relé cerrado, FAULT.">
+          <div class="mermaid-wrap">
+            <div class="zoom-controls">
+              <button type="button" data-action="zoom-in" title="Acercar">+</button>
+              <button type="button" data-action="zoom-out" title="Alejar">&minus;</button>
+              <button type="button" data-action="zoom-fit" title="Ajustar">&#8634;</button>
+              <button type="button" data-action="zoom-one" title="Tamaño real">1:1</button>
+              <button type="button" data-action="zoom-expand" title="Abrir en pestaña">&#x26F6;</button>
+              <span class="zoom-label">Cargando…</span>
+            </div>
+            <div class="mermaid-viewport"><div class="mermaid mermaid-canvas"></div></div>
+          </div>
+          <script type="text/plain" class="diagram-source">
+stateDiagram-v2
+  direction TB
+  [*] --> A
+  A : A · Standby · CP +12 V · relé abierto
+  B1 : B1 · Handshake · +9 V DC por 100 ms
+  B2 : B2 · Listo · PWM 1 kHz · relé abierto
+  C : C · Cargando · +6 V · relé cerrado
+  F : FAULT · CP menor a 3 V o sobrecorriente
+  A --> B1 : carro conectado, CP 7,4 a 10,2 V
+  B1 --> B2 : pasaron 100 ms y hay sesión con corriente
+  B2 --> C : carro pide energía, CP 4,3 a 7,2 V
+  C --> B2 : carro pausa, CP 7,8 a 10,5 V
+  B2 --> A : desenchufe, CP mayor a 10,5 V
+  C --> A : desenchufe
+  A --> F : falla
+  C --> F : falla
+  F --> A : sesión nueva
+          </script>
+        </div>
+        <figcaption><strong>Enchufe (J1772)</strong>: histéresis + debounce de 30 ms. El relé se cierra 100 ms después de entrar en C y se abre <em>antes</em> de tocar el PWM.</figcaption>
+      </figure>
+      <figure>
+        <div class="diagram-shell" role="img" aria-label="Máquina de estados de la sesión del cargador: sin sesión, activa, pausada por reparto, suspendida por watchdog y terminada con un motivo.">
+          <div class="mermaid-wrap">
+            <div class="zoom-controls">
+              <button type="button" data-action="zoom-in" title="Acercar">+</button>
+              <button type="button" data-action="zoom-out" title="Alejar">&minus;</button>
+              <button type="button" data-action="zoom-fit" title="Ajustar">&#8634;</button>
+              <button type="button" data-action="zoom-one" title="Tamaño real">1:1</button>
+              <button type="button" data-action="zoom-expand" title="Abrir en pestaña">&#x26F6;</button>
+              <span class="zoom-label">Cargando…</span>
+            </div>
+            <div class="mermaid-viewport"><div class="mermaid mermaid-canvas"></div></div>
+          </div>
+          <script type="text/plain" class="diagram-source">
+stateDiagram-v2
+  direction TB
+  [*] --> SinSesion
+  SinSesion : Sin sesión · relé abierto
+  Activa : Activa · cuenta Wh de la sesión
+  Pausada : Pausada por reparto · relé abierto · Wh se conservan
+  Suspendida : Suspendida por watchdog · relé abierto
+  Terminada : Terminada · reporta last_session_id
+  SinSesion --> Activa : CMD authorize=1 con session_id nuevo
+  Activa --> Pausada : max_current_da menor a 60
+  Pausada --> Activa : vuelve a 6 A o más
+  Activa --> Suspendida : 3 s sin CMD válido
+  Suspendida --> Activa : misma session_id antes de 5 min
+  Suspendida --> Terminada : vencen 5 min · MASTER_LOST
+  Activa --> Terminada : stop · desenchufe · cuota · sobrecorriente
+  Terminada --> Activa : otro session_id nuevo
+          </script>
+        </div>
+        <figcaption><strong>Sesión (dinero)</strong>: una sesión terminada <strong>nunca se reabre</strong> con el mismo <code>session_id</code>, aunque el maestro siga enviando <code>authorize=1</code>. Sobrevive a reinicios porque se guarda en NVS.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- ================= REPARTO ================= -->
+  <section class="block" id="reparto">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">07 · Reparto de carga</p>
+        <h2>La suma de lo ofrecido nunca supera la acometida</h2>
+      </div>
+      <p class="prose">Cada segundo, el maestro calcula un presupuesto y lo reparte entre las sesiones activas. Primero asegura 6 A (el mínimo de J1772) a las que caben por orden de llegada. Lo que sobra se reparte en proporción a lo que cada sesión pidió por encima de ese mínimo. Las sesiones que no caben quedan en <strong>pausa</strong> (<code>max_current_da = 0</code>), sin perder su sesión.</p>
+    </div>
+    <div class="grid g2">
+      <div>
+        <div class="formula">presupuesto = max_site_current × safety_factor
+            − corriente de cargadores en modo autónomo
+
+admitidas  ≤ presupuesto / 6 A   (FIFO)
+si Σ pedido ≤ presupuesto → cada una recibe lo pedido
+si no      → 6 A + sobrante × (pedido − 6) / Σ(pedido − 6)</div>
+        <div class="callout" style="margin-top: 14px; --c: var(--amber)">
+          <strong>Si nunca llegó config</strong>, el maestro usa 16 A. Los carros tienen hasta 5 s (IEC 61851-1) para obedecer una bajada de corriente; durante ese tiempo el cargador no lo cuenta como sobrecorriente.
+        </div>
+      </div>
+      <figure class="budget" role="img" aria-label="Ejemplo de reparto: presupuesto de 36 A entre tres sesiones que piden 32, 16 y 32 A; reciben 13,5, 8,9 y 13,5 A.">
+        <h3>Ejemplo: sitio de 40 A × 0,9 = <span class="num">36 A</span></h3>
+        <p style="font-size:13px;color:var(--text-dim)">Tres carros piden 32 + 16 + 32 = 80 A. No cabe → cada uno recibe 6 A y se reparten los 18 A restantes según su margen (26, 10 y 26 A).</p>
+        <div class="bar-row">
+          <div class="bar-row__label">Cargador 1<small>pide 32 A</small></div>
+          <div class="track"><div class="fill-req" style="width: 66.7%"></div><div class="fill-floor" style="width: 12.5%"></div><div class="fill-share" style="left: 12.5%; width: 15.6%"></div></div>
+          <div class="bar-row__val">13,5 A<small>6 + 7,5</small></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-row__label">Cargador 2<small>pide 16 A</small></div>
+          <div class="track"><div class="fill-req" style="width: 33.3%"></div><div class="fill-floor" style="width: 12.5%"></div><div class="fill-share" style="left: 12.5%; width: 6%"></div></div>
+          <div class="bar-row__val">8,9 A<small>6 + 2,9</small></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-row__label">Cargador 3<small>pide 32 A</small></div>
+          <div class="track"><div class="fill-req" style="width: 66.7%"></div><div class="fill-floor" style="width: 12.5%"></div><div class="fill-share" style="left: 12.5%; width: 15.6%"></div></div>
+          <div class="bar-row__val">13,5 A<small>6 + 7,5</small></div>
+        </div>
+        <div class="legend" style="margin-top: 14px">
+          <span><i style="background: var(--blue)"></i>piso 6 A</span>
+          <span><i style="background: var(--green)"></i>parte del sobrante</span>
+          <span><i style="background: repeating-linear-gradient(135deg, var(--copper) 0 3px, transparent 3px 6px)"></i>lo pedido</span>
+          <span class="num">Σ 35,9 A ≤ 36 A · escala 0–48 A</span>
+        </div>
+      </figure>
+    </div>
+  </section>
+
+  <!-- ================= COBRO ================= -->
+  <section class="block" id="cobro">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">08 · Liquidación con session_id</p>
+        <h2>Un <code style="font-size:0.8em">finished</code> repetido no puede cobrar dos veces ni cobrarle a la sesión equivocada</h2>
+      </div>
+      <p class="prose">El maestro reenvía un <code>finished</code> sin confirmar cada vez que se reconecta (QoS 1 + outbox en NVS). Si en ese lapso el residente ya inició otra carga, la clave <code>(sitio, cargador)</code> sola habría liquidado la sesión <strong>nueva</strong> con la energía de la anterior. Ahora el servidor guarda el <code>session_id</code> del maestro (<code>ChargingSession.centralSessionId</code>) y lo verifica.</p>
+    </div>
+    <figure>
+      <div class="diagram-shell" role="img" aria-label="Árbol de decisión de la liquidación: ignora sitio desconocido, session_id ya liquidado, sesión huérfana o session_id distinto al ligado; si no, liquida.">
+        <div class="mermaid-wrap">
+          <div class="zoom-controls">
+            <button type="button" data-action="zoom-in" title="Acercar">+</button>
+            <button type="button" data-action="zoom-out" title="Alejar">&minus;</button>
+            <button type="button" data-action="zoom-fit" title="Ajustar">&#8634;</button>
+            <button type="button" data-action="zoom-one" title="Tamaño real">1:1</button>
+            <button type="button" data-action="zoom-expand" title="Abrir en pestaña">&#x26F6;</button>
+            <span class="zoom-label">Cargando…</span>
+          </div>
+          <div class="mermaid-viewport"><div class="mermaid mermaid-canvas"></div></div>
+        </div>
+        <script type="text/plain" class="diagram-source">
+flowchart TD
+  F["finished llega<br/>charger_id · session_id · Wh · reason"] --> S{"¿el sitio existe?"}
+  S -->|no| X1["Ignorar"]
+  S -->|sí| D{"¿ese session_id ya<br/>se liquidó en este cargador?"}
+  D -->|sí| X2["Ignorar · duplicado<br/>reenviado tras reconexión"]
+  D -->|no| O{"¿hay sesión abierta<br/>en ese cargador?"}
+  O -->|no| X3["Ignorar · evento huérfano"]
+  O -->|sí| L{"¿la sesión abierta está ligada<br/>por started a OTRO session_id?"}
+  L -->|sí| X4["Ignorar · evento atrasado<br/>de otra sesión"]
+  L -->|"no / sin ligar"| P["Liquidar<br/>costo = Wh × tarifa, tope = saldo"]
+  P --> W["Una transacción en BD:<br/>cierra sesión + guarda session_id<br/>+ debita saldo + WalletTransaction"]
+  classDef ignore fill:transparent,stroke-dasharray:4 3
+  class X1,X2,X3,X4 ignore
+        </script>
+      </div>
+      <figcaption><strong>Tres redes de seguridad contra el doble cobro</strong>: el <code>session_id</code> (nuevo), el <code>openKey</code> único por cargador (como mucho una sesión abierta) y el <code>sessionId</code> único en <code>WalletTransaction</code>. Si el <code>session_id</code> falta o es 0 (central vieja), se mantiene el comportamiento anterior.</figcaption>
+    </figure>
+  </section>
+
+  <!-- ================= FALLAS ================= -->
+  <section class="block" id="fallas">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">09 · Qué pasa cuando algo falla</p>
+        <h2>Cada falla termina en un estado seguro conocido</h2>
+      </div>
+      <p class="prose">Esta tabla es la razón de ser del rediseño. En la v1, si el maestro se apagaba, los cargadores seguían cargando con la última orden <strong>indefinidamente</strong>.</p>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Falla</th><th>Qué hace el sistema</th><th>¿Se pierde energía cobrable?</th></tr></thead>
+        <tbody>
+          <tr><td>Se apaga o reinicia el maestro</td><td>A los 3 s los cargadores abren el relé (watchdog). El maestro recupera sus sesiones desde NVS y, si vuelve en menos de 5 min con la misma <code>session_id</code>, cada cargador retoma.</td><td><span class="pill pill--ok">no</span></td></tr>
+          <tr><td>Se cae el servidor o internet</td><td>El broker publica <code>offline</code> (LWT). Las sesiones existentes siguen y la cuota la aplica el propio cargador. No se abren sesiones nuevas. Los <code>finished</code> esperan en el outbox.</td><td><span class="pill pill--ok">no</span></td></tr>
+          <tr><td>Se reinicia un cargador</td><td>Guarda en NVS la <code>session_id</code> abierta y la energía inicial. Si el maestro sigue con el mismo id, continúa. Si llega otro id, cierra como <code>FAULT</code>.</td><td><span class="pill pill--ok">no</span> <span style="font-size:12px">(salvo que pierda la NVS)</span></td></tr>
+          <tr><td>Cargador offline &gt; 5 min</td><td>El maestro cierra la sesión con la última energía conocida, motivo <code>charger_offline</code>.</td><td><span class="pill pill--warn">lo no reportado</span></td></tr>
+          <tr><td>PZEM desconectado</td><td>Estima la energía con 220 V × corriente ofrecida y marca <code>TF_ESTIMATED</code>. Mientras tanto no evalúa la sobrecorriente.</td><td><span class="pill pill--warn">estimada</span></td></tr>
+          <tr><td>Corto CP-PE o diodo ausente</td><td>CP &lt; 3 V → <code>FAULT</code> con el relé abierto.</td><td><span class="pill pill--ok">no aplica</span></td></tr>
+          <tr><td>Carro consume de más</td><td>Corte relativo (2 s) o absoluto (&gt; 40 A). La falla queda enclavada hasta una sesión nueva.</td><td><span class="pill pill--ok">no</span></td></tr>
+          <tr><td>Actualización OTA defectuosa</td><td>La imagen nueva arranca en <code>PENDING_VERIFY</code>. Si no se reporta sana en 120 s, el bootloader vuelve a la anterior y el servidor recibe <code>failed</code> / -10.</td><td><span class="pill pill--ok">no aplica</span></td></tr>
+          <tr><td>Alguien en la WiFi inyecta tramas</td><td>HMAC inválido o <code>(boot, seq)</code> repetido → descartada. El panel cuenta los rechazos.</td><td><span class="pill pill--ok">no</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ================= SEGURIDAD ================= -->
+  <section class="block" id="seguridad">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">10 · Seguridad</p>
+        <h2>Capas, de la WiFi al binario</h2>
+      </div>
+      <p class="prose">Ninguna capa confía en la red del conjunto. Lo que importa (autorizar energía, instalar firmware) exige una clave o un hash que llegó por un canal autenticado.</p>
+    </div>
+    <div class="grid g4">
+      <div class="card"><span class="tag tag--copper">LAN</span><h3>Tramas firmadas</h3><p>HMAC-SHA256 con la <code>lan_key</code> de 32 bytes + anti-replay. Sin clave no hay modo esclavo.</p></div>
+      <div class="card"><span class="tag tag--blue">MQTT</span><h3>Broker</h3><p>Usuario y clave por central, TLS en 8883 con CA en PEM. Sin CA, el maestro no conecta salvo "TLS inseguro" (solo pruebas). La clave nunca vuelve al navegador.</p></div>
+      <div class="card"><span class="tag tag--green">Web local</span><h3>Paneles</h3><p>Basic auth en todo. Contraseñas aleatorias por equipo (no derivadas de la MAC). Cambios solo por POST + cabecera <code>X-PintuEV</code> (anti-CSRF).</p></div>
+      <div class="card"><span class="tag tag--amber">Firmware</span><h3>Imagen verificada</h3><p>Se exige el byte <code>0xE9</code> y como máximo 4 MB. El sha256 llega por MQTT o HMAC y la descarga va por un link firmado que vence en 1 h. Si falla, rollback.</p></div>
+    </div>
+    <div class="callout" style="margin-top: 14px; --c: var(--danger)">
+      <strong>Límite conocido:</strong> Basic auth viaja en claro dentro de la LAN, y la descarga del OTA por https usa <code>setInsecure()</code>. La integridad del firmware no depende del TLS sino del sha256, pero el puerto 80 de los equipos no debe exponerse fuera del conjunto. Pendiente: Secure Boot v2 con binarios firmados.
+    </div>
+  </section>
+
+  <!-- ================= OTA ================= -->
+  <section class="block" id="ota">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">11 · Actualización remota (OTA)</p>
+        <h2>Subir un .bin en el admin y verlo llegar a cada equipo</h2>
+      </div>
+      <p class="prose">El servidor nunca empuja bytes por MQTT: manda una <strong>orden</strong> con URL, tamaño y hash. El equipo descarga por HTTP, verifica mientras escribe y solo activa la imagen si el hash coincide. Un cargador con sesión o con el carro conectado <strong>se niega</strong> (<code>rejected_busy</code>).</p>
+    </div>
+    <figure>
+      <div class="diagram-shell" role="img" aria-label="Diagrama de secuencia del OTA: el admin sube el binario, el servidor publica la orden, el maestro se actualiza o la reenvía al cargador, y los estados vuelven al servidor.">
+        <p class="diagram-shell__hint">Ctrl/Cmd + rueda para zoom · arrastrar para mover · doble clic para ajustar</p>
+        <div class="mermaid-wrap">
+          <div class="zoom-controls">
+            <button type="button" data-action="zoom-in" title="Acercar">+</button>
+            <button type="button" data-action="zoom-out" title="Alejar">&minus;</button>
+            <button type="button" data-action="zoom-fit" title="Ajustar">&#8634;</button>
+            <button type="button" data-action="zoom-one" title="Tamaño real">1:1</button>
+            <button type="button" data-action="zoom-expand" title="Abrir en pestaña">&#x26F6;</button>
+            <span class="zoom-label">Cargando…</span>
+          </div>
+          <div class="mermaid-viewport"><div class="mermaid mermaid-canvas"></div></div>
+        </div>
+        <script type="text/plain" class="diagram-source">
+sequenceDiagram
+  autonumber
+  participant AD as Admin web
+  participant A as API ev-brain
+  participant B as Broker MQTT
+  participant M as Maestro
+  participant C as Cargador
+  AD->>A: POST /admin/firmware/releases (.bin, target, versión)
+  A->>A: valida 0xE9 y máx. 4 MB · calcula sha256 · guarda en disco
+  AD->>A: POST /admin/sites/:id/ota (release, cargador o todos)
+  A->>A: crea OtaDeployment · URL firmada HMAC, vence en 1 h
+  A->>B: server/ota/command ota_id, url, sha256, size
+  B->>M: ota/command
+  alt target = central
+    M->>M: ¿sesión creada o en C hace menos de 60 s? → rejected_busy
+    M->>A: GET /firmware/releases/:id/binary?exp&sig
+    M->>M: escribe + SHA-256 · verifica size y hash · Update.end
+    M->>M: reinicia en PENDING_VERIFY
+    M->>B: conecta MQTT → marca imagen válida → success
+  else target = charger
+    loop cada 1 s, máx. 10 veces
+      M->>C: trama OTA (HMAC) con sha256 y url
+    end
+    C->>C: ¿sesión abierta o carro en B/C? → REJECTED_BUSY
+    C->>A: GET binario (relé abierto durante la descarga)
+    C->>M: OTA_STATUS downloading cada 10 %
+    C->>M: OTA_STATUS success · reinicia
+    M->>B: central/ota/status por cada cambio
+  end
+  B->>A: RecordOtaStatus → tabla de despliegues (refresca cada 2 s)
+        </script>
+      </div>
+      <figcaption><strong>La imagen nueva tiene que demostrar que funciona</strong>: el maestro al conectar MQTT, y el cargador al recibir su primer CMD válido (o 60 s en modo autónomo). Si no lo logra en 120 s, vuelve sola a la anterior.</figcaption>
+    </figure>
+    <div class="grid g3" style="margin-top: 14px">
+      <div class="card card--recessed"><h3>Primera vez por USB</h3><p>El rollback depende del bootloader, y el OTA no lo reemplaza. Flashear una vez con <code>pio run -t upload</code> deja instalado uno con rollback habilitado.</p></div>
+      <div class="card card--recessed"><h3>Idempotente</h3><p>Repetir un <code>ota_id</code> devuelve el resultado anterior. Si la versión pedida ya está corriendo, responde <code>success</code> sin descargar.</p></div>
+      <div class="card card--recessed"><h3>"Todos los cargadores"</h3><p>Se crea una fila por cargador con el mismo <code>otaId</code> y se envía un solo comando con <code>charger_id: 0</code>. Cada respuesta actualiza su fila.</p></div>
+    </div>
+  </section>
+
+  <!-- ================= V1 V2 ================= -->
+  <section class="block" id="v1v2">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">12 · Del código original a la v2</p>
+        <h2>Qué traían MAESTROS31 / WALLESCLAVO y qué cambió</h2>
+      </div>
+      <p class="prose">Se mantuvo todo el hardware probado: pines, lectura del CP, PWM directo, PZEM, dashboard y selector de modo. Se reemplazó lo que hacía inseguro o incobrable el sistema.</p>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Tema</th><th>v1 (lo que nos enviaron)</th><th>v2 (firmware/pintuev-arduino)</th></tr></thead>
+        <tbody>
+          <tr><td>LAN</td><td><span class="pill pill--bad">riesgo</span> UDP en claro, 3 bytes, broadcast cada 100 ms</td><td>Tramas firmadas, anti-replay, CMD unicast cada 250 ms</td></tr>
+          <tr><td>Maestro caído</td><td><span class="pill pill--bad">riesgo</span> El cargador seguía con la última orden</td><td>Watchdog de 3 s + reanudación por <code>session_id</code></td></tr>
+          <tr><td>Sesión</td><td><span class="pill pill--bad">bug</span> Atada al estado C: las pausas reiniciaban la energía</td><td>Atada a la autorización. Las pausas y el reparto no la cortan</td></tr>
+          <tr><td>Esclavo 1</td><td><span class="pill pill--bad">bug</span> PWM ≤ 50 leído como amperios (pedir 16 A daba 27 A)</td><td>Un solo header y corriente en deciamperios</td></tr>
+          <tr><td>Cuota</td><td><span class="pill pill--warn">faltaba</span> No existía</td><td>El cargador corta en <code>quota_wh</code> y el maestro lo vigila</td></tr>
+          <tr><td>Sobrecorriente</td><td>Fija en 40 A</td><td>Relativa a la corriente asignada + tope absoluto, enclavada</td></tr>
+          <tr><td>MQTT</td><td>Tópicos propios <code>pintuev/maestro/*</code>, QoS 0, sin LWT</td><td>Contrato <code>sites/{site}/*</code>, QoS 1, LWT, TLS, backoff 1→60 s</td></tr>
+          <tr><td>Control local</td><td><span class="pill pill--bad">riesgo</span> Cualquiera iniciaba carga desde la web, sin saldo</td><td>Con servidor configurado solo se carga desde la PWA ("modo pruebas" explícito)</td></tr>
+          <tr><td>Credenciales</td><td>ID compilado, clave AP <code>pintuev123</code>, web y <code>/update</code> abiertos</td><td>ID y claves en NVS, contraseñas aleatorias, Basic auth</td></tr>
+          <tr><td>Actualizar</td><td>Solo subir un .bin a mano por la LAN</td><td>OTA remoto desde el admin, con sha256 y rollback</td></tr>
+          <tr><td>PZEM</td><td>Librería que bloquea hasta 100 ms por lectura</td><td>Driver Modbus propio no bloqueante</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ================= PROBAR ================= -->
+  <section class="block" id="probar">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">13 · Cómo probarlo con el hardware</p>
+        <h2>De la mesa de trabajo a una carga cobrada</h2>
+      </div>
+      <p class="prose">Requisito: la ESP32 y el Mac en la <strong>misma red</strong>. Detalle completo en <code>docs/75-firmware-pintuev-arduino.md</code>.</p>
+    </div>
+    <div class="steps">
+      <div class="step"><div><h3>Levantar el servidor</h3><p>Docker + migraciones + seed (sitio <code>test-site</code>). En <code>apps/api/.env</code> definir <code>PUBLIC_API_BASE_URL</code> con la IP LAN del Mac (los equipos descargan de ahí) y <code>FIRMWARE_URL_SECRET</code>.</p><pre>docker compose up -d
+pnpm --filter api db:migrate &amp;&amp; pnpm --filter api db:seed
+pnpm --filter api start:dev</pre></div></div>
+      <div class="step"><div><h3>Flashear por USB (una sola vez)</h3><pre>cd firmware/pintuev-arduino
+pio run -e master  -t upload --upload-port /dev/cu.usbmodemXXXX
+pio run -e charger -t upload --upload-port /dev/cu.usbmodemYYYY
+pio device monitor</pre></div></div>
+      <div class="step"><div><h3>Configurar el maestro</h3><p>El monitor serial muestra la <code>lan_key</code> y la clave admin. Configurar la WiFi en el AP <code>PINTUEV-MAESTRO-SETUP</code>. En <code>http://pintuev.local</code>: broker = IP del Mac, puerto 1883, sitio <code>test-site</code>, usuario <code>central-&lt;nombre&gt;</code>, clave <code>anon</code>.</p></div></div>
+      <div class="step"><div><h3>Provisionar cada cargador</h3><p>GPIO 9 al aire (modo esclavo). Por serial:</p><pre>setid 1
+setkey &lt;lan_key de 64 hex&gt;
+setwifi &lt;ssid&gt; &lt;clave&gt;</pre></div></div>
+      <div class="step"><div><h3>Registrar los cargadores en el admin</h3><p>Con <code>chargerId</code> igual al ID LAN (1..4), y asignados a un residente con saldo (recarga vía Wompi sandbox).</p></div></div>
+      <div class="step"><div><h3>Cargar</h3><p>Iniciar desde la PWA → enchufar → ver el LED verde y el estado en Admin → Firmware y Actividad MQTT → parar → revisar el débito en la billetera.</p><pre>docker compose exec mosquitto mosquitto_sub -v -t 'sites/#'</pre></div></div>
+      <div class="step"><div><h3>Probar el OTA</h3><p>Subir <code>FW_VERSION</code> en <code>platformio.ini</code>, compilar y subir <code>.pio/build/&lt;env&gt;/firmware.bin</code> en Admin → Firmware → "Actualizar". Probar también con el carro conectado: debe salir <code>rejected_busy</code>.</p></div></div>
+    </div>
+  </section>
+
+  <!-- ================= ESTADO ================= -->
+  <section class="block" id="estado">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">14 · Estado actual</p>
+        <h2>Qué está comprobado y qué falta</h2>
+      </div>
+      <p class="prose">Al 19 de noviembre de 2026. Nada está commiteado todavía.</p>
+    </div>
+    <div class="grid g3">
+      <div class="card" style="border-top: 3px solid var(--green)">
+        <span class="tag tag--green">verificado</span>
+        <ul>
+          <li><code>pio run</code>: maestro y cargador compilan (38 % y 34 % de la flash)</li>
+          <li>API: 234 unit + 13 integración + 13 e2e en verde</li>
+          <li>Typecheck de API y web; lint web sin errores</li>
+          <li>Claves JSON y tópicos coinciden entre maestro y servidor</li>
+          <li>Lógica de sesión y J1772 del cargador, con prueba en el computador</li>
+        </ul>
+      </div>
+      <div class="card" style="border-top: 3px solid var(--amber)">
+        <span class="tag tag--amber">sin probar en hardware</span>
+        <ul>
+          <li>Calibración del CP (umbrales de tensión)</li>
+          <li>Relé, cableado del PZEM, LED</li>
+          <li>Flujo completo maestro ↔ cargador ↔ servidor</li>
+          <li>OTA y rollback reales</li>
+        </ul>
+      </div>
+      <div class="card" style="border-top: 3px solid var(--text-dim)">
+        <span class="tag tag--copper">pendiente</span>
+        <ul>
+          <li>Timeout para despliegues OTA en <code>pending</code></li>
+          <li>Adaptador S3 para binarios</li>
+          <li>Secure Boot v2 / binarios firmados</li>
+          <li>Integrar la subestación al reparto (consumo no-EV)</li>
+          <li>Commit e2e del reparto en dos fases (docs/50)</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span>Fuentes: firmware/pintuev-arduino (README-master, README-charger, lib/pintuev_proto)</span>
+    <span>docs/20 · docs/50 · docs/75</span>
+    <span>apps/api/src/infrastructure/mqtt · use-cases</span>
+  </footer>
+</main>
+
+<script>
+  // Resalta la sección visible en la barra de navegación.
+  const links = [...document.querySelectorAll('.topnav__links a')];
+  const byId = new Map(links.map((a) => [a.getAttribute('href').slice(1), a]));
+  const io = new IntersectionObserver((entries) => {
+    entries.forEach((e) => {
+      if (!e.isIntersecting) return;
+      links.forEach((a) => a.classList.remove('is-active'));
+      const a = byId.get(e.target.id);
+      if (a) { a.classList.add('is-active'); a.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+    });
+  }, { rootMargin: '-40% 0px -55% 0px' });
+  document.querySelectorAll('section.block[id]').forEach((s) => io.observe(s));
+</script>
+
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+  import elkLayouts from 'https://cdn.jsdelivr.net/npm/@mermaid-js/layout-elk/dist/mermaid-layout-elk.esm.min.mjs';
+
+  const config = { fitPadding: 24, minHeight: 360, maxHeightPx: 980, maxHeightVh: 0.84, maxInitialZoom: 1.1, minZoom: 0.08, maxZoom: 6.5, zoomStep: 0.14, readabilityFloor: 0.42 };
+  const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+  let activeDrag = null;
+  addEventListener('mousemove', (e) => activeDrag?.onMove(e));
+  addEventListener('mouseup', () => { activeDrag?.onEnd(); activeDrag = null; });
+
+  const isDark = matchMedia('(prefers-color-scheme: dark)').matches;
+  try { mermaid.registerLayoutLoaders(elkLayouts); } catch (e) { console.warn('ELK no disponible', e); }
+  mermaid.initialize({
+    startOnLoad: false,
+    theme: 'base',
+    look: 'classic',
+    layout: 'elk',
+    sequence: { mirrorActors: false, messageFontSize: 14, actorFontSize: 14, noteFontSize: 13, boxMargin: 8 },
+    themeVariables: {
+      fontFamily: "'IBM Plex Sans', system-ui, sans-serif",
+      fontSize: '15px',
+      background: isDark ? '#151f25' : '#fbfaf6',
+      primaryColor: isDark ? '#1d2c34' : '#e7eef4',
+      primaryBorderColor: isDark ? '#6fa8d6' : '#2b5f8a',
+      primaryTextColor: isDark ? '#e5ebe8' : '#14212b',
+      secondaryColor: isDark ? '#2a2119' : '#f6e7dc',
+      secondaryBorderColor: isDark ? '#e08a4f' : '#b4561f',
+      secondaryTextColor: isDark ? '#e5ebe8' : '#14212b',
+      tertiaryColor: isDark ? '#17261f' : '#e2f0e8',
+      tertiaryBorderColor: isDark ? '#4fc38a' : '#1f7a4d',
+      tertiaryTextColor: isDark ? '#e5ebe8' : '#14212b',
+      clusterBkg: isDark ? '#111a1f' : '#f1efe7',
+      clusterBorder: isDark ? '#3a4a52' : '#c9c6b8',
+      lineColor: isDark ? '#93a6ab' : '#566670',
+      edgeLabelBackground: isDark ? '#151f25' : '#fbfaf6',
+      actorBkg: isDark ? '#1d2c34' : '#e7eef4',
+      actorBorder: isDark ? '#6fa8d6' : '#2b5f8a',
+      actorTextColor: isDark ? '#e5ebe8' : '#14212b',
+      signalColor: isDark ? '#cdd6d3' : '#14212b',
+      signalTextColor: isDark ? '#e5ebe8' : '#14212b',
+      labelBoxBkgColor: isDark ? '#2a2119' : '#f6e7dc',
+      labelBoxBorderColor: isDark ? '#e08a4f' : '#b4561f',
+      labelTextColor: isDark ? '#e5ebe8' : '#14212b',
+      loopTextColor: isDark ? '#e08a4f' : '#b4561f',
+      activationBkgColor: isDark ? '#17261f' : '#e2f0e8',
+      sequenceNumberColor: isDark ? '#0e1519' : '#fbfaf6',
+      noteBkgColor: isDark ? '#2a2619' : '#fbf3dc',
+      noteTextColor: isDark ? '#e5ebe8' : '#14212b',
+      noteBorderColor: isDark ? '#e2b24a' : '#a87300',
+    }
+  });
+
+  function initDiagram(shell) {
+    const wrap = shell.querySelector('.mermaid-wrap');
+    const viewport = shell.querySelector('.mermaid-viewport');
+    const canvas = shell.querySelector('.mermaid-canvas');
+    const source = shell.querySelector('.diagram-source');
+    const label = shell.querySelector('.zoom-label');
+    if (!wrap || !viewport || !canvas || !source || !label) return;
+
+    let zoom = 1, fitMode = 'contain', panX = 0, panY = 0, svgW = 0, svgH = 0;
+    let sx = 0, sy = 0, spx = 0, spy = 0, touchDist = 0, touchCx = 0, touchCy = 0;
+
+    function constrainPan() {
+      const vpW = viewport.clientWidth, vpH = viewport.clientHeight, rW = svgW * zoom, rH = svgH * zoom, pad = config.fitPadding;
+      panX = (rW + pad * 2 <= vpW) ? (vpW - rW) / 2 : clamp(panX, vpW - rW - pad, pad);
+      panY = (rH + pad * 2 <= vpH) ? (vpH - rH) / 2 : clamp(panY, vpH - rH - pad, pad);
+    }
+    function applyTransform() {
+      const svg = canvas.querySelector('svg');
+      if (!svg || !svgW) return;
+      constrainPan();
+      svg.style.width = (svgW * zoom) + 'px';
+      svg.style.height = (svgH * zoom) + 'px';
+      canvas.style.transform = `translate(${panX}px, ${panY}px)`;
+      label.textContent = Math.round(zoom * 100) + '%';
+    }
+    function canPan() {
+      return svgW * zoom + config.fitPadding * 2 > viewport.clientWidth || svgH * zoom + config.fitPadding * 2 > viewport.clientHeight;
+    }
+    function computeSmartFit() {
+      const aW = Math.max(80, viewport.clientWidth - config.fitPadding * 2);
+      const aH = Math.max(80, viewport.clientHeight - config.fitPadding * 2);
+      const contain = Math.min(aW / svgW, aH / svgH);
+      let z = contain, mode = 'contain';
+      if (contain < config.readabilityFloor) {
+        if (svgH / svgW >= viewport.clientHeight / Math.max(viewport.clientWidth, 1)) { z = aW / svgW; mode = 'width'; }
+        else { z = aH / svgH; mode = 'height'; }
+      }
+      return { zoom: clamp(z, config.minZoom, config.maxInitialZoom), mode };
+    }
+    function fitDiagram() {
+      if (!svgW) return;
+      const fit = computeSmartFit();
+      zoom = fit.zoom; fitMode = fit.mode;
+      panX = (viewport.clientWidth - svgW * zoom) / 2;
+      // Si no cabe entero, arrancar desde arriba (no desde la mitad).
+      panY = fit.mode === 'contain' ? (viewport.clientHeight - svgH * zoom) / 2 : config.fitPadding;
+      applyTransform();
+    }
+    function setOneToOne() {
+      zoom = 1; fitMode = '1:1';
+      panX = (viewport.clientWidth - svgW) / 2; panY = (viewport.clientHeight - svgH) / 2;
+      applyTransform();
+    }
+    function zoomAround(factor, cx, cy) {
+      const next = clamp(zoom * factor, config.minZoom, config.maxZoom);
+      const ratio = next / zoom;
+      panX = cx - ratio * (cx - panX); panY = cy - ratio * (cy - panY);
+      zoom = next; fitMode = 'custom';
+      applyTransform();
+    }
+    function readSvgNaturalSize(svg) {
+      let w = 0, h = 0;
+      if (svg.viewBox?.baseVal?.width > 0) { w = svg.viewBox.baseVal.width; h = svg.viewBox.baseVal.height; }
+      if (!w) { w = parseFloat(svg.getAttribute('width')) || 0; h = parseFloat(svg.getAttribute('height')) || 0; }
+      if (!w) { const b = svg.getBBox(); w = b.width; h = b.height; }
+      if (!w) { w = 1000; h = 700; }
+      if (!svg.getAttribute('viewBox')) svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      return { w, h };
+    }
+    function setAdaptiveHeight() {
+      if (!svgW) return;
+      const usableW = Math.max(280, wrap.getBoundingClientRect().width - 2);
+      const idealH = (svgH / svgW) * usableW + config.fitPadding * 2;
+      const hardMax = Math.min(config.maxHeightPx, Math.max(config.minHeight + 40, Math.floor(innerHeight * config.maxHeightVh)));
+      wrap.style.height = Math.round(clamp(idealH, config.minHeight, hardMax)) + 'px';
+    }
+    function openInNewTab() {
+      const svg = canvas.querySelector('svg');
+      if (!svg) return;
+      const clone = svg.cloneNode(true);
+      clone.style.width = ''; clone.style.height = '';
+      const bg = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim();
+      const html = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Diagrama</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:${bg};padding:32px;box-sizing:border-box}svg{max-width:100%;height:auto}</style></head><body>${clone.outerHTML}</body></html>`;
+      open(URL.createObjectURL(new Blob([html], { type: 'text/html' })), '_blank');
+    }
+    async function render() {
+      try {
+        const code = source.textContent.trim();
+        const id = 'd-' + Math.random().toString(36).slice(2, 9);
+        const { svg } = await mermaid.render(id, code);
+        const parsedSvg = new DOMParser().parseFromString(svg, 'text/html').body.querySelector('svg');
+        if (!parsedSvg) { label.textContent = 'Error: sin SVG'; return; }
+        canvas.replaceChildren(document.adoptNode(parsedSvg));
+        const svgNode = canvas.querySelector('svg');
+        const size = readSvgNaturalSize(svgNode);
+        svgW = size.w; svgH = size.h;
+        svgNode.removeAttribute('width'); svgNode.removeAttribute('height');
+        svgNode.style.maxWidth = 'none'; svgNode.style.display = 'block';
+        setAdaptiveHeight(); fitDiagram();
+      } catch (err) {
+        console.error('Mermaid falló:', err);
+        label.textContent = 'Error: ' + (err.message || 'render');
+      }
+    }
+    const actions = {
+      'zoom-in': () => zoomAround(1 + config.zoomStep, viewport.clientWidth / 2, viewport.clientHeight / 2),
+      'zoom-out': () => zoomAround(1 / (1 + config.zoomStep), viewport.clientWidth / 2, viewport.clientHeight / 2),
+      'zoom-fit': fitDiagram, 'zoom-one': setOneToOne, 'zoom-expand': openInNewTab,
+    };
+    Object.entries(actions).forEach(([a, fn]) => wrap.querySelector(`[data-action="${a}"]`)?.addEventListener('click', fn));
+    viewport.addEventListener('dblclick', fitDiagram);
+    viewport.addEventListener('click', (e) => { if (e.detail === 1 && e.altKey) openInNewTab(); });
+    viewport.addEventListener('wheel', (e) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const r = viewport.getBoundingClientRect();
+        zoomAround(e.deltaY < 0 ? 1 + config.zoomStep : 1 / (1 + config.zoomStep), e.clientX - r.left, e.clientY - r.top);
+      }
+    }, { passive: false });
+    viewport.addEventListener('mousedown', (e) => {
+      if (e.target.closest('.zoom-controls') || !canPan()) return;
+      wrap.classList.add('is-panning');
+      sx = e.clientX; sy = e.clientY; spx = panX; spy = panY;
+      e.preventDefault();
+      activeDrag = {
+        onMove: (ev) => { panX = spx + (ev.clientX - sx); panY = spy + (ev.clientY - sy); applyTransform(); },
+        onEnd: () => wrap.classList.remove('is-panning'),
+      };
+    });
+    viewport.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 1) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; spx = panX; spy = panY; }
+      else if (e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX, dy = e.touches[0].clientY - e.touches[1].clientY;
+        touchDist = Math.hypot(dx, dy);
+        const r = viewport.getBoundingClientRect();
+        touchCx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left;
+        touchCy = (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top;
+      }
+    }, { passive: true });
+    viewport.addEventListener('touchmove', (e) => {
+      if (e.touches.length === 1 && canPan()) {
+        e.preventDefault();
+        panX = spx + (e.touches[0].clientX - sx); panY = spy + (e.touches[0].clientY - sy); applyTransform();
+      } else if (e.touches.length === 2 && touchDist > 0) {
+        e.preventDefault();
+        const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+        zoomAround(d / touchDist, touchCx, touchCy); touchDist = d;
+      }
+    }, { passive: false });
+    new ResizeObserver(() => { if (svgW) { setAdaptiveHeight(); fitDiagram(); } }).observe(wrap);
+    return render();
+  }
+
+  // Render secuencial: mermaid.render en paralelo puede colisionar.
+  (async () => {
+    for (const shell of document.querySelectorAll('.diagram-shell')) {
+      if (shell.querySelector('.diagram-source')) await initDiagram(shell);
+    }
+  })();
+</script>
+</body>
+</html>
