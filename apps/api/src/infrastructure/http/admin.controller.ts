@@ -64,7 +64,11 @@ export class AdminController {
   @Get("residents")
   async getResidents(@CurrentUser() user: AuthenticatedUser) {
     const users = await this.userRepo.findAllBySite(user.siteId);
-    return users.filter((u) => u.role === "resident").map((u) => ({ id: u.id, email: u.email, name: u.name }));
+    // Cualquier persona del sitio puede tener cargador: también un admin (p. ej.
+    // la cuenta que paga en "free mode"). La asignación no depende del rol.
+    return users
+      .filter((u) => u.role === "resident" || u.role === "site_admin")
+      .map((u) => ({ id: u.id, email: u.email, name: u.name, role: u.role }));
   }
 
   @Post("chargers/:chargerId/stop")

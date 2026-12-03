@@ -1,11 +1,12 @@
-import { LogOut, Zap } from "lucide-react";
-import { Outlet, useNavigate } from "react-router";
+import { BatteryCharging, LayoutDashboard, LogOut, Zap } from "lucide-react";
+import { NavLink, Outlet, useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { useSession, signOut } from "@/lib/auth-client";
 
 export function AppShell({ title }: { title: string }) {
   const { data } = useSession();
   const navigate = useNavigate();
+  const isAdmin = (data?.user as { role?: string } | undefined)?.role === "site_admin";
 
   async function handleLogout() {
     await signOut();
@@ -25,10 +26,29 @@ export function AppShell({ title }: { title: string }) {
               {data?.user && <p className="text-xs text-muted-foreground leading-tight">{data.user.email}</p>}
             </div>
           </div>
-          <Button variant="ghost" size="sm" onClick={handleLogout} className="text-muted-foreground hover:text-foreground">
-            <LogOut className="size-4" />
-            Cerrar sesión
-          </Button>
+          <div className="flex items-center gap-1">
+            {isAdmin && (
+              <nav className="flex items-center gap-1">
+                <Button variant="ghost" size="sm" asChild>
+                  <NavLink to="/admin" end className={({ isActive }) => (isActive ? "text-foreground" : "text-muted-foreground")}>
+                    <LayoutDashboard className="size-4" />
+                    <span className="hidden sm:inline">Admin</span>
+                  </NavLink>
+                </Button>
+                {/* Un admin también puede tener cargador (y saldo) a su nombre. */}
+                <Button variant="ghost" size="sm" asChild>
+                  <NavLink to="/app" className={({ isActive }) => (isActive ? "text-foreground" : "text-muted-foreground")}>
+                    <BatteryCharging className="size-4" />
+                    <span className="hidden sm:inline">Mi cargador</span>
+                  </NavLink>
+                </Button>
+              </nav>
+            )}
+            <Button variant="ghost" size="sm" onClick={handleLogout} className="text-muted-foreground hover:text-foreground">
+              <LogOut className="size-4" />
+              <span className="hidden sm:inline">Cerrar sesión</span>
+            </Button>
+          </div>
         </div>
       </header>
       <main className="flex-1 px-4 py-6">

@@ -79,7 +79,7 @@ export function CreateChargerDialog() {
               <option value={NO_RESIDENT}>Sin asignar</option>
               {residents.data?.map((resident) => (
                 <option key={resident.id} value={resident.id}>
-                  {resident.name} ({resident.email})
+                  {resident.name} ({resident.email}){resident.role === "site_admin" ? " · admin" : ""}
                 </option>
               ))}
             </select>
