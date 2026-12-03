@@ -187,6 +187,6 @@ crontab -e
 
 ## Limitaciones conocidas
 
-- Login: solo Google (el OTP por correo imprime el código en `docker compose logs api` — útil como acceso de emergencia del operador, no para residentes).
+- Login: solo Google (`AUTH_EMAIL_OTP_ENABLED=false` en `infra/prod/docker-compose.yml`: la ruta de códigos por correo no existe en producción). Para reactivarla en una emergencia, poner `"true"` y `docker compose up -d api`; el código sale en `docker compose logs api`.
 - Alta de residentes por CLI (`pnpm provision`), no hay pantalla todavía.
 - Un solo servidor: si el VPS cae, las cargas en curso siguen, pero no se pueden iniciar nuevas (la autorización la da el servidor) salvo que el maestro esté en modo local. Los `finished` pendientes quedan en el outbox (NVS) del maestro y se liquidan al volver.

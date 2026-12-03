@@ -50,6 +50,8 @@ services:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       AUTH_OTP_TRANSPORT: log
+      # Solo Google: la ruta de códigos por correo no existe en producción.
+      AUTH_EMAIL_OTP_ENABLED: "false"
       AUTH_DEV_HEADER: "false"
       WOMPI_PUBLIC_KEY: ${WOMPI_PUBLIC_KEY:?falta WOMPI_PUBLIC_KEY}
       WOMPI_INTEGRITY_SECRET: ${WOMPI_INTEGRITY_SECRET:?falta WOMPI_INTEGRITY_SECRET}

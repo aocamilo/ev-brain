@@ -6,6 +6,9 @@ export class AuthConfigController {
   @Get()
   get() {
     const cfg = loadAuthConfig();
-    return { googleEnabled: Boolean(cfg.googleClientId && cfg.googleClientSecret) };
+    return {
+      googleEnabled: Boolean(cfg.googleClientId && cfg.googleClientSecret),
+      emailOtpEnabled: cfg.emailOtpEnabled,
+    };
   }
 }

@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Loader2, Mail, ShieldCheck, Zap } from "lucide-react";
-import { Navigate } from "react-router";
+import { Navigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,6 +19,24 @@ export function LoginPage() {
   const [email, setEmail] = useState("");
   const [otp, setOtp] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [params, setParams] = useSearchParams();
+
+  // Google devuelve acá (errorCallbackURL) cuando la cuenta no se pudo crear
+  // o vincular: casi siempre porque el correo no fue dado de alta.
+  useEffect(() => {
+    if (!params.get("error")) return;
+    toast.error("Tu cuenta de Google no tiene acceso. Pídele al administrador que te dé de alta con ese correo.", {
+      duration: 10_000,
+    });
+    setParams({}, { replace: true });
+  }, [params, setParams]);
+
+  const otpEnabled = authConfig?.emailOtpEnabled !== false;
+  const googleEnabled = Boolean(authConfig?.googleEnabled);
+
+  function signInWithGoogle() {
+    void authClient.signIn.social({ provider: "google", callbackURL: "/", errorCallbackURL: "/login?error=google" });
+  }
 
   if (data?.user) {
     return <Navigate to={homePathFor((data.user as { role?: string }).role)} replace />;
@@ -48,6 +66,31 @@ export function LoginPage() {
     }
     // useSession se refresca solo (better-auth usa un store reactivo);
     // la redirección la maneja el chequeo de arriba en el próximo render.
+  }
+
+  if (authConfig && !otpEnabled) {
+    return (
+      <div className="min-h-svh flex items-center justify-center bg-gradient-to-b from-secondary/50 to-background p-4">
+        <Card className="w-full max-w-sm border-t-4 border-t-primary shadow-lg shadow-primary/5">
+          <CardHeader>
+            <div className="mb-1 flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
+              <Zap className="size-6" fill="currentColor" />
+            </div>
+            <CardTitle className="text-xl">EV-Brain</CardTitle>
+            <CardDescription>Ingresa con la cuenta de Google que registró el administrador.</CardDescription>
+          </CardHeader>
+          <CardFooter>
+            {googleEnabled ? (
+              <Button className="w-full" onClick={signInWithGoogle}>
+                Continuar con Google
+              </Button>
+            ) : (
+              <p className="text-sm text-muted-foreground">El acceso no está configurado. Contacta al administrador.</p>
+            )}
+          </CardFooter>
+        </Card>
+      </div>
+    );
   }
 
   return (
@@ -88,7 +131,7 @@ export function LoginPage() {
                 Enviar código
               </Button>
               {authConfig?.googleEnabled && (
-                <Button type="button" variant="outline" className="w-full" onClick={() => authClient.signIn.social({ provider: "google" })}>
+                <Button type="button" variant="outline" className="w-full" onClick={signInWithGoogle}>
                   Continuar con Google
                 </Button>
               )}

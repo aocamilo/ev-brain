@@ -56,22 +56,26 @@ export function createAuth(prisma: PrismaClient, cfg: AuthEnvConfig) {
         }
       : undefined,
 
-    plugins: [
-      emailOTP({
-        // El auto-registro queda bloqueado: un usuario que se auto-registra
-        // por email no tiene siteId ni cargador asociado. El admin da de
-        // alta al residente (ver prisma/seed.ts); el residente "reclama"
-        // esa identidad iniciando sesión con el mismo email.
-        disableSignUp: true,
-        async sendVerificationOTP({ email, otp, type }) {
-          if (cfg.otpTransport === "smtp") {
-            throw new Error("AUTH_OTP_TRANSPORT=smtp todavía no implementado (falta MailerPort real)");
-          }
-          // eslint-disable-next-line no-console
-          console.warn(`[AUTH OTP - DEV] ${type} para ${email}: ${otp}`);
-        },
-      }),
-    ],
+    // Sin plugin no existe la ruta: con AUTH_EMAIL_OTP_ENABLED=false (producción)
+    // no se puede pedir ni usar un código, solo entrar con Google.
+    plugins: cfg.emailOtpEnabled
+      ? [
+          emailOTP({
+            // El auto-registro queda bloqueado: un usuario que se auto-registra
+            // por email no tiene siteId ni cargador asociado. El admin da de
+            // alta al residente (ver prisma/seed.ts); el residente "reclama"
+            // esa identidad iniciando sesión con el mismo email.
+            disableSignUp: true,
+            async sendVerificationOTP({ email, otp, type }) {
+              if (cfg.otpTransport === "smtp") {
+                throw new Error("AUTH_OTP_TRANSPORT=smtp todavía no implementado (falta MailerPort real)");
+              }
+              // eslint-disable-next-line no-console
+              console.warn(`[AUTH OTP - DEV] ${type} para ${email}: ${otp}`);
+            },
+          }),
+        ]
+      : [],
 
     session: {
       expiresIn: 60 * 60 * 24 * 7, // 7 días
