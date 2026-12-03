@@ -127,7 +127,13 @@ void dispatch(const RxMsg& m) {
 
 }  // namespace
 
-bool uplinkConfigured() { return g_settings.mqttHost[0] != '\0'; }
+// Host + sitio + usuario: el broker de producción no acepta anónimos. Un
+// maestro recién flasheado ya trae el host por defecto pero no credenciales:
+// queda "sin_configurar" (operación local) en vez de reintentar un CONNECT
+// que el broker rechazaría.
+bool uplinkConfigured() {
+  return g_settings.mqttHost[0] != '\0' && g_settings.siteId[0] != '\0' && g_settings.mqttUser[0] != '\0';
+}
 bool uplinkConnected() { return s_isConnected && s_client && s_client->connected(); }
 uint32_t uplinkConnectedSinceMs() { return s_connectedSinceMs; }
 

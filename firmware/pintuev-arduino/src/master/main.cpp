@@ -19,6 +19,7 @@
 
 #include "app_config.h"
 #include "cli.h"
+#include "grid.h"
 #include "lan.h"
 #include "ota.h"
 #include "reports.h"
@@ -51,6 +52,7 @@ void setup() {
   }
 
   sessionsBegin();
+  gridBegin();  // medidor de acometida (tarea propia; no hace nada si grid_lines = 0)
 
   // Portal WiFiManager protegido con la clave admin (WPA2 exige >= 8 caracteres).
   WiFiManager wm;

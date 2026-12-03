@@ -32,6 +32,12 @@ constexpr uint32_t DEFAULT_MAX_SITE_MA    = 32000;
 constexpr float    DEFAULT_SAFETY_FACTOR  = 0.9f;
 constexpr uint32_t DEFAULT_FALLBACK_MA    = 16000;
 
+// --- Medidor de acometida (grid.cpp, PZEM en L1/L2/L3) -------------------
+constexpr uint32_t GRID_READ_GAP_MS       = 300;    // pausa entre consultas a cada PZEM (una línea por vez)
+constexpr uint32_t GRID_STALE_MS          = 10000;  // sin lectura válida de alguna línea => presupuesto de fallback
+constexpr uint32_t GRID_RAMP_UP_MA_PER_S  = 2000;   // subida máx. del presupuesto (bajar es inmediato)
+constexpr uint32_t GRID_REPORT_MS         = 5000;   // central/grid al servidor
+
 // --- Uplink MQTT --------------------------------------------------------
 constexpr uint32_t MQTT_BACKOFF_MIN_MS    = 1000;
 constexpr uint32_t MQTT_BACKOFF_MAX_MS    = 60000;

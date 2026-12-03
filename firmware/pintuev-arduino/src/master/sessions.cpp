@@ -3,6 +3,7 @@
 #include <esp_random.h>
 
 #include "app_config.h"
+#include "grid.h"
 #include "lan.h"
 #include "reports.h"
 #include "uplink.h"
@@ -35,6 +36,16 @@ AutoReq s_autoReq[MAX_CHARGERS + 1];
 
 uint32_t s_lastRebalanceMs = 0;
 bool s_forceRebalance = true;
+
+// Presupuesto EV vigente (mA) y de dónde salió. Se recalcula SOLO en el ciclo
+// de reparto (updateBudget), así la rampa de subida avanza a ritmo fijo y la
+// web/CLI pueden leerlo sin efectos secundarios.
+uint32_t s_budgetMa = DEFAULT_FALLBACK_MA;
+uint32_t s_gridBudgetMa = 0;       // estado de la rampa con medidor
+bool s_gridRampInit = false;       // la rampa tiene un valor previo válido
+uint32_t s_lastBudgetMs = 0;
+bool s_gridLimited = false;        // el medidor está recortando por debajo del tope administrativo
+const char* s_budgetSource = "fallback_sin_config";
 uint32_t s_lastEnergyPersistMs = 0;
 bool s_energyDirty = false;
 
@@ -196,8 +207,75 @@ uint32_t requestedMa(const Session& s) { return min(s.maxCurrentMa, I_MAX_MA); }
 // admisión FIFO. Garantía: la suma de TODO lo ofrecido <= budget (se trunca,
 // nunca se redondea hacia arriba).
 // ---------------------------------------------------------------------
+// docs/50: budget = min(tope_admin, capacidad_linea × factor − consumo_no_EV).
+// Sin medir qué fase usa cada cargador, se asume lo peor: cada amperio EV
+// extra cae en la línea MÁS cargada. Por eso:
+//   presupuesto_fisico = corriente_EV_actual + min_k(capacidad × factor − I_k)
+// (I_k ya incluye lo que hoy consumen los EV; esta forma no depende de que
+// el carro haya aplicado todavía el último PWM ofrecido).
+// Bajar es inmediato; subir, a GRID_RAMP_UP_MA_PER_S, para no oscilar.
+void updateBudget() {
+  const uint32_t now = millis();
+  const uint32_t dtMs = s_lastBudgetMs ? (uint32_t)(now - s_lastBudgetMs) : 0;
+  s_lastBudgetMs = now;
+
+  if (!g_siteCfg.valid) {
+    s_budgetMa = DEFAULT_FALLBACK_MA;
+    s_budgetSource = "fallback_sin_config";
+    s_gridLimited = false;
+    return;
+  }
+  const uint32_t adminCap = (uint32_t)((float)g_siteCfg.maxSiteCurrentMa * g_siteCfg.safetyFactor);
+  if (!gridEnabled() || g_siteCfg.siteCapacityMa == 0) {
+    // Sin medidor (o sin capacidad informada): presupuesto fijo del servidor.
+    s_budgetMa = adminCap;
+    s_budgetSource = gridEnabled() ? "servidor_sin_capacidad" : "servidor";
+    s_gridLimited = false;
+    s_gridRampInit = false;
+    return;
+  }
+
+  GridSnapshot g;
+  gridSnapshot(g);
+  if (!g.fresh) {
+    // Medición caída o incompleta: NUNCA suponer que la red está libre.
+    const uint32_t fb = g_siteCfg.staticFallbackMa ? g_siteCfg.staticFallbackMa : DEFAULT_FALLBACK_MA;
+    s_budgetMa = min(adminCap, fb);
+    s_budgetSource = "fallback_medidor_caido";
+    s_gridLimited = true;
+    s_gridBudgetMa = s_budgetMa;
+    s_gridRampInit = true;  // al volver la medición, se sube en rampa desde el fallback
+    return;
+  }
+
+  int64_t evMa = 0;
+  for (uint8_t id = 1; id <= MAX_CHARGERS; id++) {
+    if (chargerOnline(id)) evMa += g_chargers[id].tel.current_ma;
+  }
+  const int64_t lineLimitMa = (int64_t)((float)g_siteCfg.siteCapacityMa * g_siteCfg.safetyFactor);
+  int64_t headroomMa = INT64_MAX;
+  for (uint8_t k = 0; k < g.lines; k++) {
+    headroomMa = min<int64_t>(headroomMa, lineLimitMa - (int64_t)(g.l[k].i * 1000.0f));
+  }
+  int64_t target = evMa + headroomMa;
+  if (target < 0) target = 0;
+  if (target > adminCap) target = adminCap;
+
+  if (!s_gridRampInit || target <= s_gridBudgetMa) {
+    s_gridBudgetMa = (uint32_t)target;
+  } else {
+    const uint64_t step = (uint64_t)GRID_RAMP_UP_MA_PER_S * dtMs / 1000;
+    s_gridBudgetMa = (uint32_t)min<int64_t>(target, (int64_t)s_gridBudgetMa + (int64_t)max<uint64_t>(step, 1));
+  }
+  s_gridRampInit = true;
+  s_budgetMa = s_gridBudgetMa;
+  s_gridLimited = s_budgetMa < adminCap;
+  s_budgetSource = "medidor_acometida";
+}
+
 void rebalance() {
-  int64_t budget = sessionsBudgetMa();
+  updateBudget();
+  int64_t budget = s_budgetMa;
   // Cargadores en modo wallbox autónomo no obedecen al maestro: su consumo
   // medido se descuenta del presupuesto.
   for (uint8_t id = 1; id <= MAX_CHARGERS; id++) {
@@ -445,6 +523,7 @@ void sessionsOnSiteConfig(JsonDocument& doc) {
   c.safetyFactor = doc["safety_factor"] | (c.valid ? c.safetyFactor : DEFAULT_SAFETY_FACTOR);
   c.staticFallbackMa = doc["static_fallback_current_ma"] | c.staticFallbackMa;
   c.tariffPerKwh = doc["tariff_per_kwh"] | c.tariffPerKwh;
+  c.siteCapacityMa = doc["site_capacity_ma"] | c.siteCapacityMa;
   if (c.maxSiteCurrentMa == 0 || !(c.safetyFactor > 0.0f && c.safetyFactor <= 1.0f)) {
     Serial.println("[CFG] central/config inválida, se ignora");
     return;
@@ -454,9 +533,9 @@ void sessionsOnSiteConfig(JsonDocument& doc) {
   if (memcmp(&c, &g_siteCfg, sizeof(c)) != 0) {
     g_siteCfg = c;
     saveSiteConfig();
-    Serial.printf("[CFG] Sitio: max %lu mA x %.2f, fallback %lu mA, tarifa %lu\n",
-                  (unsigned long)c.maxSiteCurrentMa, c.safetyFactor, (unsigned long)c.staticFallbackMa,
-                  (unsigned long)c.tariffPerKwh);
+    Serial.printf("[CFG] Sitio: max %lu mA x %.2f, acometida %lu mA/linea, fallback %lu mA, tarifa %lu\n",
+                  (unsigned long)c.maxSiteCurrentMa, c.safetyFactor, (unsigned long)c.siteCapacityMa,
+                  (unsigned long)c.staticFallbackMa, (unsigned long)c.tariffPerKwh);
   }
   s_forceRebalance = true;
 }
@@ -548,10 +627,9 @@ bool sessionsLocalStop(uint8_t id, String& err) {
   return true;
 }
 
-uint32_t sessionsBudgetMa() {
-  if (!g_siteCfg.valid) return DEFAULT_FALLBACK_MA;
-  return (uint32_t)((float)g_siteCfg.maxSiteCurrentMa * g_siteCfg.safetyFactor);
-}
+uint32_t sessionsBudgetMa() { return s_budgetMa; }
+const char* sessionsBudgetSource() { return s_budgetSource; }
+bool sessionsGridLimited() { return s_gridLimited; }
 
 bool sessionsStartedWithin(uint32_t windowMs) {
   for (uint8_t id = 1; id <= MAX_CHARGERS; id++) {

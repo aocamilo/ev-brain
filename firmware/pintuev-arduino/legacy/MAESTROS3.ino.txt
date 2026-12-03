@@ -1,0 +1,799 @@
+// =========================================================================
+// MAESTRO PINTU EV (ESP32-S3) - CONTROL MULTI-CARGADOR + DLM (1F 2-LÍNEAS / 3F)
+// - Monofásico Colombia (L1 + L2 + Neutro): lee PZEM L1 y PZEM L2
+// - Trifásico (L1 + L2 + L3 + Neutro): lee PZEM L1, PZEM L2 y PZEM L3
+// - Pines PZEM-004T v3.0:
+//   L1: RX=16, TX=17 | L2: RX=18, TX=8 | L3: RX=13, TX=14
+// - Gestión Dinámica de Carga (DLM): reduce PWM de los cargadores si la
+//   potencia aparente total (kVA) supera el 90% del transformador (0 = Sin DLM)
+// - Publica telemetría de cada estación y del sistema total por MQTT
+// =========================================================================
+
+#include <Arduino.h>
+#include <WiFi.h>
+#include <WiFiUdp.h>
+#include <PubSubClient.h>
+#include <ArduinoJson.h>
+#include <WiFiManager.h>
+#include <WebServer.h>
+#include <ESPmDNS.h>
+#include <NetBIOS.h>
+#include <Preferences.h>
+#include <PZEM004Tv30.h>
+
+#define MAX_CARGADORES 4
+
+// --- PINES HARDWARE DIRECTOS PARA LOS 3 PZEM-004T DEL SISTEMA (L1, L2, L3) ---
+const int PIN_PZEM1_RX = 16; // Conectar a TX del PZEM Línea 1 (L1)
+const int PIN_PZEM1_TX = 17; // Conectar a RX del PZEM Línea 1 (L1)
+
+const int PIN_PZEM2_RX = 18; // Conectar a TX del PZEM Línea 2 (L2)
+const int PIN_PZEM2_TX = 8;  // Conectar a RX del PZEM Línea 2 (L2)
+
+const int PIN_PZEM3_RX = 13; // Conectar a TX del PZEM Línea 3 (L3)
+const int PIN_PZEM3_TX = 14; // Conectar a RX del PZEM Línea 3 (L3)
+
+PZEM004Tv30* pzemL1;
+PZEM004Tv30* pzemL2;
+PZEM004Tv30* pzemL3;
+
+struct MedicionFase {
+  float voltaje;
+  float corriente;
+  float potenciaW;
+  float aparenteVA;
+  float factorPotencia;
+  float frecuencia;
+  bool ok;
+};
+
+MedicionFase fasesSistema[3] = {0};
+float potenciaTotalSistemaKw  = 0.0f;
+float potenciaTotalSistemaKva = 0.0f;
+
+// --- PARÁMETROS DLM (GESTIÓN DINÁMICA DE CARGA) ---
+bool sistemaTrifasico        = true;  // true = Trifásico (L1, L2, L3) | false = Monofásico Colombia (L1 + L2)
+float capacidadTrafoKva      = 45.0f; // Configurable desde Web/MQTT (0 = DLM desactivado)
+float factorSeguridadTrafo   = 0.90f; // Actúa al superar el 90% de los kVA del trafo
+bool dlmLimitandoActivamente = false;
+float amperiosDlmActual[MAX_CARGADORES + 1] = {32.0f, 32.0f, 32.0f, 32.0f, 32.0f};
+unsigned long ultimoCicloDlmMs = 0;
+
+// Puertos UDP LAN para comunicación Maestro <-> Esclavos
+const unsigned int PUERTO_UDP_TELEMETRIA = 8888;
+const unsigned int PUERTO_UDP_COMANDOS   = 8889;
+WiFiUDP udpRecepcion;
+WiFiUDP udpEnvio;
+
+// Configuración de Servidor MQTT
+Preferences pref;
+char srv_host[64] = "";
+char srv_port[6]  = "1883";
+char srv_user[32] = "";
+char srv_pass[32] = "";
+const char* CLIENT_ID = "maestro-pintuev-01";
+
+// Tópicos MQTT
+const char* TOPIC_CMD_GENERAL   = "pintuev/maestro/comandos";
+const char* TOPIC_CMD_WILDCARD  = "pintuev/maestro/comandos/+";
+const char* TOPIC_TEL_BASE      = "pintuev/maestro/telemetria/";
+const char* TOPIC_TEL_SISTEMA   = "pintuev/maestro/sistema";
+const char* TOPIC_EVENTOS       = "pintuev/maestro/eventos";
+
+// Variables de Control Independiente por Cargador (Índices 1..MAX_CARGADORES)
+bool autorizarCargador[MAX_CARGADORES + 1] = {false};
+float amperiosCargador[MAX_CARGADORES + 1] = {32.0f, 32.0f, 32.0f, 32.0f, 32.0f};
+uint8_t pwmCargador[MAX_CARGADORES + 1]    = {53, 53, 53, 53, 53};
+bool controlRemotoSrv[MAX_CARGADORES + 1]  = {false};
+
+struct RegistroSesion {
+  uint8_t idCargador;
+  float energiaKwh;
+  uint32_t duracionSeg;
+};
+RegistroSesion historialSesiones[10];
+int indiceHistorial = 0;
+int totalSesionesGuardadas = 0;
+
+// Estructura exacta recibida desde cada cargador esclavo por UDP
+typedef struct __attribute__((packed)) {
+  uint8_t idCargador;
+  uint8_t estadoEvse;
+  float vPiloto;
+  float vRed;
+  float corriente;
+  float potencia;
+  float factorPotencia;
+  float frecuencia;
+  double energiaTotalKwh;
+  double energiaSesionKwh;
+  uint32_t tiempoSesionSeg;
+  bool pzemOk;
+  bool sesionActiva;
+} DatosCargador;
+
+// Estructura exacta enviada hacia cada cargador esclavo por UDP
+typedef struct __attribute__((packed)) {
+  uint8_t idCargadorTarget;
+  bool autorizarCarga;
+  uint8_t porcentajePWM;
+} ComandoMaestro;
+
+DatosCargador cargadores[MAX_CARGADORES] = {0};
+bool sesionPreviaActiva[MAX_CARGADORES + 1] = {false};
+unsigned long ultimoVistoCargador[MAX_CARGADORES + 1] = {0};
+
+unsigned long ultimoIntentoMqtt  = 0;
+unsigned long ultimoPubMqttMs    = 0;
+unsigned long ultimoPubSistemaMs = 0;
+uint8_t indicePubCargador        = 1;
+
+WiFiClient espClient;
+PubSubClient mqtt(espClient);
+WebServer server(80);
+
+// --- INTERFAZ WEB DARK THEME PINTU EV + PANEL DLM (1F L1+L2 / 3F L1+L2+L3) ---
+const char index_html[] PROGMEM = R"rawliteral(<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Maestro PINTU EV • DLM</title><style>:root{--bg-gradient:linear-gradient(135deg,#090d16 0%,#05070c 100%);--card-bg:rgba(19,27,46,0.75);--card-border:rgba(56,189,248,0.15);--accent-cyan:#38bdf8;--green-active:#10b981;--red-stop:#ef4444;--warn-amber:#f59e0b;--text-main:#f8fafc;--text-muted:#94a3b8}*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}body{background:var(--bg-gradient);color:var(--text-main);min-height:100vh;padding:20px 12px;display:flex;justify-content:center}.container{width:100%;max-width:540px}.header{text-align:center;margin-bottom:20px;display:flex;flex-direction:column;align-items:center}.logo-wrapper{width:80px;height:80px;background:radial-gradient(circle at 50% 40%,#2a3447 0%,#0d131f 70%,#080c14 100%);border-radius:50%;display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,0.12);box-shadow:0 12px 30px rgba(0,0,0,0.8);margin-bottom:10px}.brand-name{font-size:22px;font-weight:900;letter-spacing:2px}.brand-sub{font-size:10px;font-weight:800;color:var(--accent-cyan);letter-spacing:3px;margin:2px 0 10px}.badges-row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}.card{background:var(--card-bg);backdrop-filter:blur(12px);border:1px solid var(--card-border);border-radius:20px;padding:18px;margin-bottom:16px;box-shadow:0 15px 35px rgba(0,0,0,0.4)}.status-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}.status-pill{padding:6px 12px;border-radius:20px;font-size:10px;font-weight:800;letter-spacing:1px;text-transform:uppercase}.status-charging{background:rgba(16,185,129,0.15);color:var(--green-active);border:1px solid var(--green-active)}.status-standby{background:rgba(234,179,8,0.15);color:#eab308;border:1px solid #eab308}.status-stopped{background:rgba(239,68,68,0.15);color:var(--red-stop);border:1px solid var(--red-stop)}.status-server{background:rgba(56,189,248,0.15);color:var(--accent-cyan);border:1px solid var(--accent-cyan)}.status-dlm-warn{background:rgba(245,158,11,0.2);color:var(--warn-amber);border:1px solid var(--warn-amber)}.pzem-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:8px}.phases-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}.metric-card{background:rgba(0,0,0,0.25);border:1px solid rgba(255,255,255,0.05);border-radius:14px;padding:12px;text-align:center}.phase-card{background:rgba(0,0,0,0.3);border:1px solid rgba(56,189,248,0.12);border-radius:12px;padding:10px 6px;text-align:center}.metric-val{font-size:22px;font-weight:800;color:#fff;margin-top:2px}.phase-val{font-size:16px;font-weight:800;color:#fff;margin:3px 0}.phase-sub{font-size:10px;color:var(--text-muted)}.metric-unit{font-size:12px;color:var(--accent-cyan);font-weight:600}.metric-lbl{font-size:10px;color:var(--text-muted);text-transform:uppercase;letter-spacing:1px}.progress-bg{width:100%;height:10px;background:rgba(0,0,0,0.45);border-radius:8px;overflow:hidden;margin:12px 0 6px;border:1px solid rgba(255,255,255,0.08)}.progress-fill{height:100%;width:0%;background:linear-gradient(90deg,#10b981,#38bdf8);transition:width .5s ease}.section-label{font-size:11px;font-weight:700;color:var(--text-muted);letter-spacing:1px;margin-bottom:10px;text-transform:uppercase}select,input{width:100%;padding:12px;border-radius:10px;border:1px solid var(--card-border);background:rgba(0,0,0,0.4);color:var(--text-main);font-size:14px;margin-bottom:10px;font-weight:bold}select option{background:#0f172a}.input-group{display:flex;gap:8px;margin-bottom:10px}.input-group input{margin-bottom:0;flex:1}.btn-save{background:var(--accent-cyan);color:#000;border:none;padding:12px 20px;font-weight:800;border-radius:10px;cursor:pointer}.mode-switch{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}.btn-mode{padding:10px;border-radius:10px;border:1px solid var(--card-border);background:rgba(0,0,0,0.35);color:var(--text-muted);font-size:11px;font-weight:800;cursor:pointer;letter-spacing:.5px}.btn-mode.active{background:rgba(16,185,129,0.2);color:var(--green-active);border-color:var(--green-active)}.btn-power{width:100%;padding:15px;border-radius:14px;border:none;font-size:15px;font-weight:800;cursor:pointer;letter-spacing:1px;color:#fff;margin-top:10px}.btn-power.start{background:linear-gradient(135deg,#10b981 0%,#059669 100%)}.btn-power.stop{background:linear-gradient(135deg,#ef4444 0%,#dc2626 100%)}table{width:100%;border-collapse:collapse;font-size:11px;text-align:left}th{color:var(--accent-cyan);padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.1)}td{padding:10px 0;border-bottom:1px solid rgba(255,255,255,0.05)}</style></head><body><div class="container"><div class="header"><div class="logo-wrapper"><div style="font-size:30px;">⚡</div></div><div class="brand-name">MAESTRO PINTU EV</div><div class="brand-sub">DLM 1F/3F & CONTROL MULTI-PUNTO</div><div class="badges-row"><div id="ip-badge" class="status-pill status-server">IP: --</div><div id="mqtt-conn" class="status-pill status-stopped">MQTT Desconectado</div><div id="srv-status" class="status-pill status-standby">Control Local</div></div></div><div class="card" style="border-color:rgba(16,185,129,0.35)"><div class="status-header"><span id="sys-title" class="section-label" style="margin:0;color:var(--green-active)">Sistema Total & DLM (3 Fases)</span><div id="dlm-pill" class="status-pill status-charging">DLM NORMAL</div></div><div class="mode-switch"><button id="btn-1f" class="btn-mode" onclick="setFases(1)">MONOFÁSICO (L1+L2)</button><button id="btn-3f" class="btn-mode active" onclick="setFases(3)">TRIFÁSICO (3F)</button></div><div class="pzem-grid"><div class="metric-card"><div class="metric-lbl">Potencia Aparente Total</div><div class="metric-val"><span id="sys-kva">0.00</span> <span class="metric-unit">kVA</span></div></div><div class="metric-card"><div class="metric-lbl">Potencia Activa Total</div><div class="metric-val"><span id="sys-kw">0.00</span> <span class="metric-unit">kW</span></div></div></div><div class="progress-bg"><div id="trafo-bar" class="progress-fill"></div></div><div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-muted);margin-bottom:12px"><span>Carga Trafo: <b id="trafo-pct" style="color:#fff">0%</b></span><span>Límite DLM (90%): <b id="trafo-lim" style="color:var(--accent-cyan)">0.0 kVA</b></span></div><div class="phases-grid" id="phases-container"><div class="phase-card" id="card-l1"><div class="metric-lbl"><span id="lbl-l1">Fase L1</span> <span id="l1-ok" style="color:#ef4444">●</span></div><div class="phase-val"><span id="l1-kva">0.0</span> <span class="metric-unit">kVA</span></div><div class="phase-sub"><span id="l1-v">0</span>V • <span id="l1-i">0.0</span>A</div><div class="phase-sub">FP <span id="l1-pf">0.00</span></div></div><div class="phase-card" id="card-l2"><div class="metric-lbl"><span id="lbl-l2">Fase L2</span> <span id="l2-ok" style="color:#ef4444">●</span></div><div class="phase-val"><span id="l2-kva">0.0</span> <span class="metric-unit">kVA</span></div><div class="phase-sub"><span id="l2-v">0</span>V • <span id="l2-i">0.0</span>A</div><div class="phase-sub">FP <span id="l2-pf">0.00</span></div></div><div class="phase-card" id="card-l3"><div class="metric-lbl">Fase L3 <span id="l3-ok" style="color:#ef4444">●</span></div><div class="phase-val"><span id="l3-kva">0.0</span> <span class="metric-unit">kVA</span></div><div class="phase-sub"><span id="l3-v">0</span>V • <span id="l3-i">0.0</span>A</div><div class="phase-sub">FP <span id="l3-pf">0.00</span></div></div></div><div style="margin-top:14px"><div class="section-label">Capacidad Transformador (kVA • 0 = Sin DLM)</div><div class="input-group" style="margin-bottom:0"><input type="number" id="in-trafo" placeholder="Ej: 45" step="0.5" min="0" max="2000"><button onclick="setTrafo()" class="btn-save">Fijar kVA</button></div></div></div><div class="card" style="border-color:var(--accent-cyan)"><div class="section-label" style="color:var(--accent-cyan)">Punto de Carga a Monitorear</div><select id="cargadorSelect" onchange="cambiarCargador()"><option value="1">Estación #1</option><option value="2">Estación #2</option><option value="3">Estación #3</option><option value="4">Estación #4</option></select></div><div class="card"><div class="status-header"><span id="tituloCargador" class="section-label" style="margin:0">Estación #1</span><div id="estado-evse" class="status-pill status-standby">Buscando...</div></div><div class="pzem-grid"><div class="metric-card"><div class="metric-lbl">Potencia Cargador</div><div class="metric-val"><span id="pot">0.00</span> <span class="metric-unit">kW</span></div></div><div class="metric-card"><div class="metric-lbl">Corriente</div><div class="metric-val"><span id="corr">0.0</span> <span class="metric-unit">A</span></div></div><div class="metric-card"><div class="metric-lbl">Voltaje Red</div><div class="metric-val"><span id="vRed">0</span> <span class="metric-unit">V</span></div></div><div class="metric-card"><div class="metric-lbl">Frecuencia</div><div class="metric-val"><span id="freq">0.0</span> <span class="metric-unit">Hz</span></div></div><div class="metric-card"><div class="metric-lbl">Factor Potencia</div><div class="metric-val"><span id="pf">0.00</span> <span class="metric-unit">cos φ</span></div></div><div class="metric-card"><div class="metric-lbl">Piloto CP</div><div class="metric-val"><span id="vCp">12.0</span> <span class="metric-unit">V</span></div></div><div class="metric-card"><div class="metric-lbl">Energía Sesión</div><div class="metric-val"><span id="ene">0.00</span> <span class="metric-unit">kWh</span></div></div><div class="metric-card"><div class="metric-lbl">Energía Total</div><div class="metric-val"><span id="eneTot">0.0</span> <span class="metric-unit">kWh</span></div></div><div class="metric-card" style="grid-column:span 2"><div class="metric-lbl">Tiempo Sesión</div><div class="metric-val"><span id="tSes">00:00</span> <span class="metric-unit" id="pzemTag">PZEM</span></div></div></div><div style="margin-top:20px"><div class="section-label">Límite Corriente (Obj: <span id="amp-obj">32</span>A | Real DLM: <span id="amp-dlm">32</span>A / <span id="pwm-lbl">53</span>% PWM)</div><div class="input-group"><input type="number" id="in-amps" placeholder="Ej: 32" step="1" min="6" max="48"><button onclick="setAmperaje()" class="btn-save">Fijar</button></div><div id="ctrl-action"></div></div></div><div class="card"><div class="section-label">Configuración Servidor Central (MQTT)</div><input type="text" id="srv-host" placeholder="Servidor / Host (ej. broker.pintuev.com)"><input type="number" id="srv-port" placeholder="Puerto (ej. 1883)"><input type="text" id="srv-user" placeholder="Usuario"><input type="password" id="srv-pass" placeholder="Contraseña"><button onclick="guardarServidor()" class="btn-save" style="width:100%">GUARDAR Y CONECTAR</button></div><div class="card"><div class="section-label">Historial de Sesiones Globales</div><table><thead><tr><th>Cargador</th><th>Energía</th><th>Duración</th></tr></thead><tbody id="historyTable"><tr><td colspan="3" style="text-align:center;color:#94a3b8">Sin datos</td></tr></tbody></table></div></div><script>let selectedId=1,authActual=false;function fmtDuracion(s){let h=Math.floor(s/3600),m=Math.floor((s%3600)/60);return(h>0?h+'h ':'')+m+'m'}function cambiarCargador(){selectedId=document.getElementById('cargadorSelect').value;document.getElementById('tituloCargador').innerText="Estación #"+selectedId;document.getElementById('in-amps').value="";updateDashboard()}function updateDashboard(){fetch('/api/data?id='+selectedId).then(r=>r.json()).then(d=>{document.getElementById('ip-badge').innerText="IP: "+d.ipMaestro;let es3f=d.trifasico;document.getElementById('btn-1f').className=es3f?"btn-mode":"btn-mode active";document.getElementById('btn-3f').className=es3f?"btn-mode active":"btn-mode";document.getElementById('sys-title').innerText=es3f?"Sistema Total & DLM (3 Fases)":"Sistema Total & DLM (Monofásico L1+L2)";document.getElementById('lbl-l1').innerText=es3f?"Fase L1":"Línea L1";document.getElementById('lbl-l2').innerText=es3f?"Fase L2":"Línea L2";document.getElementById('card-l3').style.display=es3f?"block":"none";document.getElementById('phases-container').style.gridTemplateColumns=es3f?"repeat(3,1fr)":"repeat(2,1fr)";document.getElementById('sys-kva').innerText=d.sysKva.toFixed(2);document.getElementById('sys-kw').innerText=d.sysKw.toFixed(2);let c=d.trafoKva,l=c*.9;document.getElementById('trafo-lim').innerText=c>0?l.toFixed(1)+' kVA':'Desactivado';if(document.getElementById('in-trafo').value==="")document.getElementById('in-trafo').placeholder=c+" kVA";let p=c>0?Math.min((d.sysKva/c)*100,100):0;document.getElementById('trafo-pct').innerText=p.toFixed(1)+'% ('+c+' kVA)';let b=document.getElementById('trafo-bar');b.style.width=p+'%';b.style.background=p>=90?'#ef4444':(p>=75?'#f59e0b':'linear-gradient(90deg,#10b981,#38bdf8)');let dp=document.getElementById('dlm-pill');if(c<=0){dp.innerText="DLM OFF";dp.className="status-pill status-standby"}else if(d.dlmActivo){dp.innerText="DLM REGULANDO PWM";dp.className="status-pill status-dlm-warn"}else{dp.innerText="DLM NORMAL";dp.className="status-pill status-charging"}for(let f=1;f<=3;f++){let fs=d.fases[f-1];document.getElementById('l'+f+'-ok').style.color=fs.ok?'#10b981':'#ef4444';document.getElementById('l'+f+'-kva').innerText=(fs.va/1000).toFixed(2);document.getElementById('l'+f+'-v').innerText=Math.round(fs.v);document.getElementById('l'+f+'-i').innerText=fs.i.toFixed(1);document.getElementById('l'+f+'-pf').innerText=fs.pf.toFixed(2)}document.getElementById('vRed').innerText=Math.round(d.vRed);document.getElementById('freq').innerText=d.frecuencia.toFixed(1);document.getElementById('corr').innerText=d.corriente.toFixed(1);document.getElementById('pot').innerText=(d.potencia/1000).toFixed(2);document.getElementById('pf').innerText=d.factorPotencia.toFixed(2);document.getElementById('ene').innerText=d.energiaSesion.toFixed(2);document.getElementById('eneTot').innerText=d.energiaTotal.toFixed(1);document.getElementById('vCp').innerText=d.vPiloto.toFixed(1);document.getElementById('tSes').innerText=fmtDuracion(d.tiempoSesionSeg);document.getElementById('pzemTag').innerText=d.pzemOk?"PZEM OK":"EST";document.getElementById('amp-obj').innerText=d.amperajeCfg.toFixed(0);document.getElementById('amp-dlm').innerText=d.amperajeDlm.toFixed(0);document.getElementById('pwm-lbl').innerText=d.pwmReal;let mp=document.getElementById('mqtt-conn');mp.innerText=d.mqttConectado?"MQTT ONLINE":"MQTT OFFLINE";mp.className=d.mqttConectado?"status-pill status-charging":"status-pill status-stopped";let sb=document.getElementById('srv-status');sb.innerText=d.modoControl==="SERVIDOR"?"SERVIDOR MANDANDO":"CONTROL LOCAL ACTIVO";sb.className=d.modoControl==="SERVIDOR"?"status-pill status-server":"status-pill status-standby";let pl=document.getElementById('estado-evse');if(!d.online){pl.innerText="OFFLINE";pl.className="status-pill status-stopped"}else if(d.estadoEvse===2){pl.innerText="CARGANDO";pl.className="status-pill status-charging"}else if(d.estadoEvse===1){pl.innerText="CONECTADO";pl.className="status-pill status-standby"}else{pl.innerText="EN ESPERA";pl.className="status-pill status-standby"}authActual=d.autorizado;document.getElementById('ctrl-action').innerHTML=authActual?'<button onclick="toggleAuth(0)" class="btn-power stop">DETENER CARGA</button>':'<button onclick="toggleAuth(1)" class="btn-power start">INICIAR CARGA</button>';if(document.getElementById('in-amps').value==="")document.getElementById('in-amps').placeholder=d.amperajeCfg+" A"})}function fetchHistory(){fetch('/api/history').then(r=>r.json()).then(a=>{if(a.length===0)return;let h='';a.forEach(s=>{h+=`<tr><td>#${s.cargador}</td><td style="color:var(--accent-cyan);font-weight:bold">${s.energia.toFixed(2)} kWh</td><td>${Math.floor(s.duracion/60)} min</td></tr>`});document.getElementById('historyTable').innerHTML=h})}function toggleAuth(s){fetch(`/api/control?id=${selectedId}&auth=${s}`).then(()=>updateDashboard())}function setAmperaje(){let a=document.getElementById('in-amps').value;if(!a||a<6||a>48){alert("Ingrese un amperaje válido (6A a 48A)");return}fetch(`/api/control?id=${selectedId}&amps=${a}`).then(()=>{document.getElementById('in-amps').value="";updateDashboard()})}function setTrafo(){let k=document.getElementById('in-trafo').value;if(k===""||k<0){alert("Ingrese una capacidad en kVA válida");return}fetch(`/api/setTrafo?kva=${k}`).then(()=>{document.getElementById('in-trafo').value="";updateDashboard()})}function setFases(f){fetch(`/api/setFases?fases=${f}`).then(()=>updateDashboard())}function guardarServidor(){let h=document.getElementById('srv-host').value,p=document.getElementById('srv-port').value,u=document.getElementById('srv-user').value,w=document.getElementById('srv-pass').value;fetch(`/api/setServer?host=${encodeURIComponent(h)}&port=${encodeURIComponent(p)}&user=${encodeURIComponent(u)}&pass=${encodeURIComponent(w)}`).then(()=>alert("Parámetros guardados. Reiniciando maestro..."))}setInterval(updateDashboard,1000);setInterval(fetchHistory,5000);updateDashboard();fetchHistory()</script></body></html>)rawliteral";
+
+// =========================================================================
+// LECTURA DE LOS PZEM-004T DIRECTOS (1F L1+L2 / 3F L1+L2+L3) Y ALGORITMO DLM
+// =========================================================================
+
+uint8_t calcularPWM(float amperios) {
+  if (amperios < 6.0f) return 10;
+  if (amperios <= 51.0f) {
+    return (uint8_t)round(amperios / 0.6f); // Estándar J1772 / IEC 61851-1
+  }
+  return 85;
+}
+
+float calcularAmperiosDesdePWM(uint8_t pwmPct) {
+  if (pwmPct < 10) return 6.0f;
+  if (pwmPct > 85) pwmPct = 85;
+  return round((pwmPct * 0.6f) * 10.0f) / 10.0f;
+}
+
+void leerUnPzemFase(PZEM004Tv30* sensor, int idx) {
+  float v  = sensor->voltage();
+  float i  = sensor->current();
+  float p  = sensor->power();
+  float pf = sensor->pf();
+  float f  = sensor->frequency();
+
+  if (!isnan(v) && !isnan(i) && !isnan(p)) {
+    fasesSistema[idx].ok             = true;
+    fasesSistema[idx].voltaje        = v;
+    fasesSistema[idx].corriente      = i;
+    fasesSistema[idx].potenciaW      = p;
+    fasesSistema[idx].aparenteVA     = v * i;
+    fasesSistema[idx].factorPotencia = !isnan(pf) ? pf : 0.0f;
+    fasesSistema[idx].frecuencia     = !isnan(f)  ? f  : 0.0f;
+  } else {
+    fasesSistema[idx].ok             = false;
+    fasesSistema[idx].voltaje        = 0.0f;
+    fasesSistema[idx].corriente      = 0.0f;
+    fasesSistema[idx].potenciaW      = 0.0f;
+    fasesSistema[idx].aparenteVA     = 0.0f;
+    fasesSistema[idx].factorPotencia = 0.0f;
+    fasesSistema[idx].frecuencia     = 0.0f;
+  }
+}
+
+void actualizarMedicionesSistema() {
+  static uint8_t turnoFase = 0;
+  static unsigned long ultimoTurnoPzemMs = 0;
+
+  if (millis() - ultimoTurnoPzemMs < 350) return;
+  ultimoTurnoPzemMs = millis();
+
+  if (!sistemaTrifasico) {
+    // MODO MONOFÁSICO COLOMBIA (2 LÍNEAS: L1 + L2 + Neutro)
+    if (turnoFase == 0) {
+      Serial1.end();
+      Serial1.begin(9600, SERIAL_8N1, PIN_PZEM1_RX, PIN_PZEM1_TX);
+      leerUnPzemFase(pzemL1, 0);
+    } else {
+      leerUnPzemFase(pzemL2, 1);
+    }
+    turnoFase = (turnoFase + 1) % 2;
+
+    // L3 no aplica en monofásico bifilar/trifilar
+    fasesSistema[2] = {0};
+
+    potenciaTotalSistemaKw  = (fasesSistema[0].potenciaW + fasesSistema[1].potenciaW) / 1000.0f;
+    potenciaTotalSistemaKva = (fasesSistema[0].aparenteVA + fasesSistema[1].aparenteVA) / 1000.0f;
+  } else {
+    // MODO TRIFÁSICO (3 LÍNEAS: L1 + L2 + L3 + Neutro)
+    if (turnoFase >= 3) turnoFase = 0;
+    if (turnoFase == 0) {
+      Serial1.end();
+      Serial1.begin(9600, SERIAL_8N1, PIN_PZEM1_RX, PIN_PZEM1_TX);
+      leerUnPzemFase(pzemL1, 0);
+    } else if (turnoFase == 1) {
+      leerUnPzemFase(pzemL2, 1);
+    } else {
+      Serial1.end();
+      Serial1.begin(9600, SERIAL_8N1, PIN_PZEM3_RX, PIN_PZEM3_TX);
+      leerUnPzemFase(pzemL3, 2);
+    }
+    turnoFase = (turnoFase + 1) % 3;
+
+    float sumW  = 0.0f;
+    float sumVA = 0.0f;
+    for (int k = 0; k < 3; k++) {
+      sumW  += fasesSistema[k].potenciaW;
+      sumVA += fasesSistema[k].aparenteVA;
+    }
+    potenciaTotalSistemaKw  = sumW / 1000.0f;
+    potenciaTotalSistemaKva = sumVA / 1000.0f;
+  }
+}
+
+void ejecutarAlgoritmoDLM() {
+  if (capacidadTrafoKva <= 0.1f) {
+    dlmLimitandoActivamente = false;
+    for (int i = 1; i <= MAX_CARGADORES; i++) {
+      amperiosDlmActual[i] = amperiosCargador[i];
+      pwmCargador[i]       = calcularPWM(amperiosDlmActual[i]);
+    }
+    return;
+  }
+
+  if (millis() - ultimoCicloDlmMs < 2000) return;
+  ultimoCicloDlmMs = millis();
+
+  float limiteOperativoKva   = capacidadTrafoKva * factorSeguridadTrafo; // 90% del trafo
+  float bandaRecuperacionKva = limiteOperativoKva * 0.88f;
+
+  // Tensión fase-neutro promedio de las líneas activas para escalar exceso de kVA a amperios
+  int numLineas = sistemaTrifasico ? 3 : 2;
+  float sumaV   = 0.0f;
+  int validas   = 0;
+  for (int k = 0; k < numLineas; k++) {
+    if (fasesSistema[k].ok && fasesSistema[k].voltaje > 80.0f) {
+      sumaV += fasesSistema[k].voltaje;
+      validas++;
+    }
+  }
+  float vLineaNeutro = (validas > 0) ? (sumaV / validas) : 120.0f;
+  // Un cargador a 208/240V toma corriente en 2 líneas simultáneamente (2 * V_LN)
+  float vRefEquivalente = vLineaNeutro * 2.0f;
+
+  if (potenciaTotalSistemaKva > limiteOperativoKva) {
+    float excesoKva      = potenciaTotalSistemaKva - limiteOperativoKva;
+    float pasoReduccionA = max(2.0f, ceil((excesoKva * 1000.0f) / vRefEquivalente));
+
+    bool algunoReducido = false;
+    for (int i = 1; i <= MAX_CARGADORES; i++) {
+      if (autorizarCargador[i]) {
+        float nuevoAmp = max(6.0f, amperiosDlmActual[i] - pasoReduccionA);
+        if (nuevoAmp < amperiosCargador[i]) algunoReducido = true;
+        amperiosDlmActual[i] = nuevoAmp;
+      } else {
+        amperiosDlmActual[i] = amperiosCargador[i];
+      }
+      pwmCargador[i] = calcularPWM(amperiosDlmActual[i]);
+    }
+    dlmLimitandoActivamente = algunoReducido;
+
+  } else if (potenciaTotalSistemaKva < bandaRecuperacionKva) {
+    bool sigueLimitado = false;
+    for (int i = 1; i <= MAX_CARGADORES; i++) {
+      if (amperiosDlmActual[i] < amperiosCargador[i]) {
+        amperiosDlmActual[i] = min(amperiosCargador[i], amperiosDlmActual[i] + 2.0f);
+        if (amperiosDlmActual[i] < amperiosCargador[i]) sigueLimitado = true;
+      } else {
+        amperiosDlmActual[i] = amperiosCargador[i];
+      }
+      pwmCargador[i] = calcularPWM(amperiosDlmActual[i]);
+    }
+    dlmLimitandoActivamente = sigueLimitado;
+  }
+}
+
+// =========================================================================
+// FUNCIONES AUXILIARES Y PUBLICACIÓN MQTT
+// =========================================================================
+
+String textoEstadoEvse(uint8_t estado, bool online) {
+  if (!online) return "OFFLINE";
+  if (estado == 2) return "CARGANDO";
+  if (estado == 1) return "CONECTADO";
+  return "EN_ESPERA";
+}
+
+void publicarTelemetriaSistemaMqtt() {
+  if (!mqtt.connected()) return;
+
+  #if ARDUINOJSON_VERSION_MAJOR >= 7
+    JsonDocument doc;
+  #else
+    StaticJsonDocument<640> doc;
+  #endif
+
+  int numLineas = sistemaTrifasico ? 3 : 2;
+  doc["sistema_tipo"]        = sistemaTrifasico ? "TRIFASICO" : "MONOFASICO_2L";
+  doc["sistema_lineas"]      = numLineas;
+  doc["potencia_total_kw"]   = round(potenciaTotalSistemaKw * 100.0f) / 100.0f;
+  doc["potencia_total_kva"]  = round(potenciaTotalSistemaKva * 100.0f) / 100.0f;
+  doc["capacidad_trafo_kva"] = round(capacidadTrafoKva * 10.0f) / 10.0f;
+  doc["porcentaje_carga"]    = capacidadTrafoKva > 0 ? round((potenciaTotalSistemaKva / capacidadTrafoKva) * 1000.0f) / 10.0f : 0.0f;
+  doc["dlm_regulando"]       = dlmLimitandoActivamente;
+
+  JsonArray arrFases = doc["fases"].to<JsonArray>();
+  for (int k = 0; k < numLineas; k++) {
+    JsonObject fObj = arrFases.add<JsonObject>();
+    fObj["linea"]   = k + 1;
+    fObj["ok"]      = fasesSistema[k].ok;
+    fObj["v"]       = round(fasesSistema[k].voltaje * 10.0f) / 10.0f;
+    fObj["i"]       = round(fasesSistema[k].corriente * 100.0f) / 100.0f;
+    fObj["kw"]      = round((fasesSistema[k].potenciaW / 1000.0f) * 100.0f) / 100.0f;
+    fObj["kva"]     = round((fasesSistema[k].aparenteVA / 1000.0f) * 100.0f) / 100.0f;
+    fObj["pf"]      = round(fasesSistema[k].factorPotencia * 100.0f) / 100.0f;
+    fObj["hz"]      = round(fasesSistema[k].frecuencia * 10.0f) / 10.0f;
+  }
+
+  String payload;
+  serializeJson(doc, payload);
+  mqtt.publish(TOPIC_TEL_SISTEMA, payload.c_str());
+}
+
+void publicarTelemetriaCargadorMqtt(uint8_t id) {
+  if (!mqtt.connected() || id < 1 || id > MAX_CARGADORES) return;
+
+  DatosCargador c = cargadores[id - 1];
+  bool online = (ultimoVistoCargador[id] > 0) && (millis() - ultimoVistoCargador[id] < 3500);
+
+  #if ARDUINOJSON_VERSION_MAJOR >= 7
+    JsonDocument doc;
+  #else
+    StaticJsonDocument<512> doc;
+  #endif
+
+  doc["id"]                 = id;
+  doc["online"]             = online;
+  doc["estado_evse"]        = c.estadoEvse;
+  doc["estado_texto"]       = textoEstadoEvse(c.estadoEvse, online);
+  doc["v_piloto"]           = round(c.vPiloto * 10.0f) / 10.0f;
+  doc["v_red"]              = round(c.vRed * 10.0f) / 10.0f;
+  doc["corriente"]          = round(c.corriente * 100.0f) / 100.0f;
+  doc["potencia_w"]         = round(c.potencia * 10.0f) / 10.0f;
+  doc["factor_potencia"]    = round(c.factorPotencia * 100.0f) / 100.0f;
+  doc["frecuencia_hz"]      = round(c.frecuencia * 10.0f) / 10.0f;
+  doc["energia_sesion_kwh"] = round(c.energiaSesionKwh * 1000.0) / 1000.0;
+  doc["energia_total_kwh"]  = round(c.energiaTotalKwh * 1000.0) / 1000.0;
+  doc["tiempo_sesion_seg"]  = c.tiempoSesionSeg;
+  doc["pzem_ok"]            = c.pzemOk;
+  doc["sesion_activa"]      = c.sesionActiva;
+  doc["autorizado"]         = autorizarCargador[id];
+  doc["amperaje_cfg"]       = amperiosCargador[id];
+  doc["amperaje_dlm"]       = amperiosDlmActual[id];
+  doc["pwm_pct"]            = pwmCargador[id];
+  doc["modo_control"]       = controlRemotoSrv[id] ? "SERVIDOR" : "LOCAL";
+
+  String payload;
+  serializeJson(doc, payload);
+
+  String topic = String(TOPIC_TEL_BASE) + String(id);
+  mqtt.publish(topic.c_str(), payload.c_str());
+}
+
+void registrarFinDeSesion(uint8_t id, float energia, uint32_t duracion) {
+  if (energia < 0.01f) return;
+
+  historialSesiones[indiceHistorial].idCargador  = id;
+  historialSesiones[indiceHistorial].energiaKwh  = energia;
+  historialSesiones[indiceHistorial].duracionSeg = duracion;
+  indiceHistorial = (indiceHistorial + 1) % 10;
+  if (totalSesionesGuardadas < 10) totalSesionesGuardadas++;
+
+  if (mqtt.connected()) {
+    #if ARDUINOJSON_VERSION_MAJOR >= 7
+      JsonDocument doc;
+    #else
+      StaticJsonDocument<256> doc;
+    #endif
+    doc["evento"]       = "FIN_SESION";
+    doc["id"]           = id;
+    doc["energia_kwh"]  = round(energia * 1000.0f) / 1000.0f;
+    doc["duracion_seg"] = duracion;
+
+    String payload;
+    serializeJson(doc, payload);
+    mqtt.publish(TOPIC_EVENTOS, payload.c_str());
+  }
+}
+
+void aplicarComandoACargador(uint8_t id, bool tieneAuth, bool authVal, bool tieneAmps, float ampsVal, bool tienePwm, uint8_t pwmVal, bool esServidor) {
+  if (id < 1 || id > MAX_CARGADORES) return;
+
+  if (tieneAuth) {
+    autorizarCargador[id] = authVal;
+  }
+  if (tieneAmps) {
+    float a = constrain(ampsVal, 6.0f, 48.0f);
+    amperiosCargador[id] = a;
+    if (amperiosDlmActual[id] > a || !dlmLimitandoActivamente) {
+      amperiosDlmActual[id] = a;
+    }
+    pwmCargador[id] = calcularPWM(amperiosDlmActual[id]);
+  } else if (tienePwm) {
+    uint8_t p = constrain(pwmVal, 10, 85);
+    float a   = calcularAmperiosDesdePWM(p);
+    amperiosCargador[id] = a;
+    if (amperiosDlmActual[id] > a || !dlmLimitandoActivamente) {
+      amperiosDlmActual[id] = a;
+    }
+    pwmCargador[id] = calcularPWM(amperiosDlmActual[id]);
+  }
+
+  controlRemotoSrv[id] = esServidor;
+}
+
+void reconectarMqtt() {
+  if (strlen(srv_host) > 0 && !mqtt.connected()) {
+    if (millis() - ultimoIntentoMqtt > 5000) {
+      ultimoIntentoMqtt = millis();
+      Serial.print("[MQTT] Conectando a ");
+      Serial.print(srv_host);
+      Serial.print("...");
+      mqtt.setServer(srv_host, atoi(srv_port));
+
+      bool conectado = false;
+      if (strlen(srv_user) > 0) conectado = mqtt.connect(CLIENT_ID, srv_user, srv_pass);
+      else conectado = mqtt.connect(CLIENT_ID);
+
+      if (conectado) {
+        Serial.println(" OK");
+        mqtt.subscribe(TOPIC_CMD_GENERAL);
+        mqtt.subscribe(TOPIC_CMD_WILDCARD);
+      } else {
+        Serial.printf(" Falla (rc=%d)\n", mqtt.state());
+      }
+    }
+  }
+}
+
+void onMqttMessage(char* topic, byte* payload, unsigned int length) {
+  #if ARDUINOJSON_VERSION_MAJOR >= 7
+    JsonDocument doc;
+  #else
+    StaticJsonDocument<384> doc;
+  #endif
+
+  DeserializationError error = deserializeJson(doc, payload, length);
+  if (error) {
+    Serial.println("[MQTT] Error parseando JSON recibido");
+    return;
+  }
+
+  bool actualizarSis = false;
+  if (doc.containsKey("trafo_kva")) {
+    capacidadTrafoKva = max(0.0f, doc["trafo_kva"].as<float>());
+    pref.begin("srv_conf", false);
+    pref.putFloat("trafo_kva", capacidadTrafoKva);
+    pref.end();
+    actualizarSis = true;
+  }
+  if (doc.containsKey("fases")) {
+    int f = doc["fases"].as<int>();
+    if (f == 1 || f == 2 || f == 3) {
+      sistemaTrifasico = (f == 3);
+      pref.begin("srv_conf", false);
+      pref.putBool("trifasico", sistemaTrifasico);
+      pref.end();
+      actualizarSis = true;
+    }
+  }
+  if (actualizarSis) publicarTelemetriaSistemaMqtt();
+
+  String t = String(topic);
+  int targetId = -1;
+
+  String prefix = "pintuev/maestro/comandos/";
+  if (t.startsWith(prefix)) {
+    targetId = t.substring(prefix.length()).toInt();
+  }
+
+  if (doc.containsKey("target_id")) {
+    targetId = doc["target_id"].as<int>();
+  } else if (doc.containsKey("id")) {
+    targetId = doc["id"].as<int>();
+  }
+
+  if (targetId < 0 || targetId > MAX_CARGADORES) return;
+
+  bool tieneAuth = doc.containsKey("authorize") || doc.containsKey("rele");
+  bool authVal   = false;
+  if (doc.containsKey("authorize")) authVal = doc["authorize"].as<bool>();
+  else if (doc.containsKey("rele")) authVal = doc["rele"].as<bool>();
+
+  bool tieneAmps = doc.containsKey("amps");
+  float ampsVal  = tieneAmps ? doc["amps"].as<float>() : 32.0f;
+
+  bool tienePwm  = doc.containsKey("pwm");
+  uint8_t pwmVal = tienePwm ? doc["pwm"].as<uint8_t>() : 53;
+
+  bool liberarLocal = (doc.containsKey("modo") && String(doc["modo"].as<const char*>()) == "LOCAL");
+
+  if (targetId == 0) {
+    for (int i = 1; i <= MAX_CARGADORES; i++) {
+      aplicarComandoACargador(i, tieneAuth, authVal, tieneAmps, ampsVal, tienePwm, pwmVal, !liberarLocal);
+      publicarTelemetriaCargadorMqtt(i);
+    }
+  } else {
+    aplicarComandoACargador(targetId, tieneAuth, authVal, tieneAmps, ampsVal, tienePwm, pwmVal, !liberarLocal);
+    publicarTelemetriaCargadorMqtt(targetId);
+  }
+}
+
+// =========================================================================
+// SERVIDOR WEB API LOCAL
+// =========================================================================
+
+void manejarRaiz() { server.send_P(200, "text/html", index_html); }
+
+void manejarApiData() {
+  uint8_t idReq = 1;
+  if (server.hasArg("id")) idReq = server.arg("id").toInt();
+  if (idReq < 1 || idReq > MAX_CARGADORES) idReq = 1;
+
+  DatosCargador c = cargadores[idReq - 1];
+  bool online = (ultimoVistoCargador[idReq] > 0) && (millis() - ultimoVistoCargador[idReq] < 3500);
+
+  #if ARDUINOJSON_VERSION_MAJOR >= 7
+    JsonDocument doc;
+  #else
+    StaticJsonDocument<768> doc;
+  #endif
+
+  doc["ipMaestro"]       = WiFi.localIP().toString();
+  doc["online"]          = online;
+  doc["mqttConectado"]   = mqtt.connected();
+  doc["vPiloto"]         = c.vPiloto;
+  doc["vRed"]            = c.vRed;
+  doc["frecuencia"]      = c.frecuencia;
+  doc["corriente"]       = c.corriente;
+  doc["potencia"]        = c.potencia;
+  doc["factorPotencia"]  = c.factorPotencia;
+  doc["energiaSesion"]   = c.energiaSesionKwh;
+  doc["energiaTotal"]    = c.energiaTotalKwh;
+  doc["tiempoSesionSeg"] = c.tiempoSesionSeg;
+  doc["pzemOk"]          = c.pzemOk;
+  doc["estadoEvse"]      = c.estadoEvse;
+  doc["modoControl"]     = controlRemotoSrv[idReq] ? "SERVIDOR" : "LOCAL";
+  doc["autorizado"]      = autorizarCargador[idReq];
+  doc["amperajeCfg"]     = amperiosCargador[idReq];
+  doc["amperajeDlm"]     = amperiosDlmActual[idReq];
+  doc["pwmReal"]         = pwmCargador[idReq];
+
+  doc["trifasico"]       = sistemaTrifasico;
+  doc["sysKw"]           = potenciaTotalSistemaKw;
+  doc["sysKva"]          = potenciaTotalSistemaKva;
+  doc["trafoKva"]        = capacidadTrafoKva;
+  doc["dlmActivo"]       = dlmLimitandoActivamente;
+
+  JsonArray arrFases = doc["fases"].to<JsonArray>();
+  for (int k = 0; k < 3; k++) {
+    JsonObject f = arrFases.add<JsonObject>();
+    f["ok"] = fasesSistema[k].ok;
+    f["v"]  = fasesSistema[k].voltaje;
+    f["i"]  = fasesSistema[k].corriente;
+    f["w"]  = fasesSistema[k].potenciaW;
+    f["va"] = fasesSistema[k].aparenteVA;
+    f["pf"] = fasesSistema[k].factorPotencia;
+  }
+
+  String jsonStr;
+  serializeJson(doc, jsonStr);
+  server.send(200, "application/json", jsonStr);
+}
+
+void manejarApiHistory() {
+  #if ARDUINOJSON_VERSION_MAJOR >= 7
+    JsonDocument doc;
+  #else
+    DynamicJsonDocument doc(1024);
+  #endif
+  JsonArray arr = doc.to<JsonArray>();
+  for (int i = 0; i < totalSesionesGuardadas; i++) {
+    int realIdx = (indiceHistorial - 1 - i + 10) % 10;
+    JsonObject obj = arr.createNestedObject();
+    obj["cargador"] = historialSesiones[realIdx].idCargador;
+    obj["energia"]  = historialSesiones[realIdx].energiaKwh;
+    obj["duracion"] = historialSesiones[realIdx].duracionSeg;
+  }
+  String jsonStr;
+  serializeJson(doc, jsonStr);
+  server.send(200, "application/json", jsonStr);
+}
+
+void manejarApiControl() {
+  uint8_t idTarget = 1;
+  if (server.hasArg("id")) idTarget = server.arg("id").toInt();
+  if (idTarget >= 1 && idTarget <= MAX_CARGADORES) {
+    bool tieneAuth = server.hasArg("auth");
+    bool authVal   = tieneAuth ? (server.arg("auth") == "1") : false;
+
+    bool tieneAmps = server.hasArg("amps");
+    float ampsVal  = tieneAmps ? server.arg("amps").toFloat() : 32.0f;
+
+    aplicarComandoACargador(idTarget, tieneAuth, authVal, tieneAmps, ampsVal, false, 0, false);
+    publicarTelemetriaCargadorMqtt(idTarget);
+  }
+  server.send(200, "text/plain", "OK");
+}
+
+void manejarSetTrafo() {
+  if (server.hasArg("kva")) {
+    capacidadTrafoKva = max(0.0f, server.arg("kva").toFloat());
+    pref.begin("srv_conf", false);
+    pref.putFloat("trafo_kva", capacidadTrafoKva);
+    pref.end();
+    publicarTelemetriaSistemaMqtt();
+    server.send(200, "text/plain", "OK");
+  } else {
+    server.send(400, "text/plain", "Falta kva");
+  }
+}
+
+void manejarSetFases() {
+  if (server.hasArg("fases")) {
+    int f = server.arg("fases").toInt();
+    if (f == 1 || f == 2 || f == 3) {
+      sistemaTrifasico = (f == 3);
+      pref.begin("srv_conf", false);
+      pref.putBool("trifasico", sistemaTrifasico);
+      pref.end();
+      publicarTelemetriaSistemaMqtt();
+      server.send(200, "text/plain", "OK");
+      return;
+    }
+  }
+  server.send(400, "text/plain", "Parametro fases invalido");
+}
+
+void manejarSetServer() {
+  if (server.hasArg("host")) {
+    pref.begin("srv_conf", false);
+    pref.putString("host", server.arg("host"));
+    pref.putString("port", server.hasArg("port") && server.arg("port").length() > 0 ? server.arg("port") : "1883");
+    pref.putString("user", server.hasArg("user") ? server.arg("user") : "");
+    pref.putString("pass", server.hasArg("pass") ? server.arg("pass") : "");
+    pref.end();
+
+    server.send(200, "text/plain", "Guardado");
+    delay(500);
+    ESP.restart();
+  } else {
+    server.send(400, "text/plain", "Faltan datos");
+  }
+}
+
+void gestionarRecepcionUDP() {
+  int packetSize = udpRecepcion.parsePacket();
+  if (packetSize == sizeof(DatosCargador)) {
+    DatosCargador datos;
+    udpRecepcion.read((char*)&datos, sizeof(DatosCargador));
+    if (datos.idCargador >= 1 && datos.idCargador <= MAX_CARGADORES) {
+      int id = datos.idCargador;
+      ultimoVistoCargador[id] = millis();
+
+      if (sesionPreviaActiva[id] && !datos.sesionActiva) {
+        registrarFinDeSesion(id, datos.energiaSesionKwh, datos.tiempoSesionSeg);
+      }
+      sesionPreviaActiva[id] = datos.sesionActiva;
+      cargadores[id - 1] = datos;
+    }
+  }
+}
+
+// =========================================================================
+// SETUP Y LOOP PRINCIPAL
+// =========================================================================
+
+void setup() {
+  Serial.begin(115200);
+  delay(500);
+
+  pref.begin("srv_conf", false);
+  pref.getString("host", "").toCharArray(srv_host, 64);
+  pref.getString("port", "1883").toCharArray(srv_port, 6);
+  pref.getString("user", "").toCharArray(srv_user, 32);
+  pref.getString("pass", "").toCharArray(srv_pass, 32);
+  capacidadTrafoKva = pref.getFloat("trafo_kva", 45.0f);
+  sistemaTrifasico  = pref.getBool("trifasico", true);
+  pref.end();
+
+  Serial1.begin(9600, SERIAL_8N1, PIN_PZEM1_RX, PIN_PZEM1_TX);
+  Serial2.begin(9600, SERIAL_8N1, PIN_PZEM2_RX, PIN_PZEM2_TX);
+
+  pzemL1 = new PZEM004Tv30(Serial1, PIN_PZEM1_RX, PIN_PZEM1_TX);
+  pzemL2 = new PZEM004Tv30(Serial2, PIN_PZEM2_RX, PIN_PZEM2_TX);
+  pzemL3 = new PZEM004Tv30(Serial1, PIN_PZEM3_RX, PIN_PZEM3_TX);
+
+  WiFi.setHostname("pintuev-maestro");
+  WiFi.setSleep(false);
+
+  WiFiManager wm;
+  wm.setSaveConfigCallback([&wm]() {
+    String ip = WiFi.localIP().toString();
+    String htmlIp = "<body style='background:#090d16;color:#f8fafc;font-family:sans-serif;text-align:center;padding:40px 20px;'>"
+                    "<h2 style='color:#10b981;'>¡MAESTRO CONECTADO!</h2>"
+                    "<p style='color:#94a3b8;margin-top:10px;'>Dirección IP asignada en tu red:</p>"
+                    "<div style='font-size:28px;font-weight:900;color:#38bdf8;margin:20px 0;padding:15px;border:1px solid #38bdf8;border-radius:12px;'>" + ip + "</div>"
+                    "<p style='font-size:13px;color:#94a3b8;'>También puedes acceder como: <b>http://pintuev.local</b></p>"
+                    "<a href='http://" + ip + "' style='display:inline-block;margin-top:20px;padding:14px 28px;background:#38bdf8;color:#000;font-weight:800;text-decoration:none;border-radius:10px;'>ABRIR PANEL MAESTRO</a>"
+                    "</body>";
+    if (wm.server) {
+      wm.server->send(200, "text/html", htmlIp);
+      delay(4000);
+    }
+  });
+
+  if (!wm.autoConnect("PINTUEV-MAESTRO-SETUP")) ESP.restart();
+
+  Serial.println("\n=================================================");
+  Serial.println("MAESTRO PINTU EV + DLM (1F 2-LINEAS / 3F) INICIADO");
+  Serial.print("IP ASIGNADA : "); Serial.println(WiFi.localIP());
+  Serial.println("DOMINIO LAN : http://pintuev.local");
+  Serial.printf("TOPOLOGIA   : %s | TRAFO: %.1f kVA\n", sistemaTrifasico ? "TRIFASICO (L1+L2+L3)" : "MONOFASICO (L1+L2)", capacidadTrafoKva);
+  Serial.println("=================================================\n");
+
+  if (MDNS.begin("pintuev")) MDNS.addService("http", "tcp", 80);
+  NBNS.begin("pintuev");
+
+  udpRecepcion.begin(PUERTO_UDP_TELEMETRIA);
+
+  mqtt.setBufferSize(1024);
+  mqtt.setCallback(onMqttMessage);
+
+  server.on("/", manejarRaiz);
+  server.on("/api/data", manejarApiData);
+  server.on("/api/history", manejarApiHistory);
+  server.on("/api/control", manejarApiControl);
+  server.on("/api/setTrafo", manejarSetTrafo);
+  server.on("/api/setFases", manejarSetFases);
+  server.on("/api/setServer", manejarSetServer);
+  server.begin();
+}
+
+void loop() {
+  server.handleClient();
+  gestionarRecepcionUDP();
+  actualizarMedicionesSistema();
+  ejecutarAlgoritmoDLM();
+
+  if (WiFi.status() == WL_CONNECTED) {
+    reconectarMqtt();
+    mqtt.loop();
+
+    if (mqtt.connected() && (millis() - ultimoPubMqttMs >= 500)) {
+      ultimoPubMqttMs = millis();
+      publicarTelemetriaCargadorMqtt(indicePubCargador);
+      indicePubCargador++;
+      if (indicePubCargador > MAX_CARGADORES) indicePubCargador = 1;
+    }
+
+    if (mqtt.connected() && (millis() - ultimoPubSistemaMs >= 2000)) {
+      ultimoPubSistemaMs = millis();
+      publicarTelemetriaSistemaMqtt();
+    }
+  }
+
+  static unsigned long ultimoEnvioCmd = 0;
+  if (millis() - ultimoEnvioCmd >= 100) {
+    ultimoEnvioCmd = millis();
+
+    for (int i = 1; i <= MAX_CARGADORES; i++) {
+      ComandoMaestro cmd;
+      cmd.idCargadorTarget = i;
+      cmd.autorizarCarga   = autorizarCargador[i];
+      cmd.porcentajePWM    = pwmCargador[i];
+
+      udpEnvio.beginPacket("255.255.255.255", PUERTO_UDP_COMANDOS);
+      udpEnvio.write((uint8_t*)&cmd, sizeof(cmd));
+      udpEnvio.endPacket();
+    }
+  }
+}

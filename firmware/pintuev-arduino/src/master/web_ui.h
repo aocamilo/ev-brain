@@ -42,6 +42,12 @@ table{width:100%;border-collapse:collapse;font-size:11px;text-align:left}th{colo
 <div class="hd"><div class="bn">MAESTRO PINTU EV</div><div class="bs">CENTRAL MULTI-PUNTO · FW <span id="fw"></span></div>
 <div class="row"><div id="p-mqtt" class="pill ko">MQTT</div><div id="p-mode" class="pill wa">-</div><div id="p-ota" class="pill in" style="display:none"></div></div></div>
 
+<div class="card" id="c-grid"><div class="lbl">Red eléctrica (acometida)</div>
+<div class="kv" id="gkv"></div>
+<table id="t-g" style="margin-top:8px"><thead><tr><th>Línea</th><th>V</th><th>A</th><th>kW</th><th>FP</th><th>Hz</th></tr></thead><tbody id="t-gl"></tbody></table>
+<div class="ig" style="margin-top:10px"><select id="g-lines"><option value="0">Sin medidor (presupuesto fijo del servidor)</option><option value="2">Monofásico L1 + L2</option><option value="3">Trifásico L1 + L2 + L3</option></select><button class="btn" onclick="setGrid()">Aplicar</button></div>
+<div class="note">PZEM en L1 (RX16/TX17), L2 (RX18/TX8), L3 (RX13/TX14). Si la lectura falla, el presupuesto baja al de respaldo.</div></div>
+
 <div class="card" id="c-def" style="display:none;border-color:var(--amber)"><div class="lbl" style="color:var(--amber)">Clave de administrador por defecto</div>
 <div class="note">Cambie la clave en "Administración" antes de dejar el equipo en sitio.</div></div>
 
@@ -75,8 +81,8 @@ table{width:100%;border-collapse:collapse;font-size:11px;text-align:left}th{colo
 <div class="kv" id="mkv"></div>
 <input id="s-host" placeholder="Host (ej. 192.168.1.10 o broker.pintuev.com)">
 <input id="s-port" type="number" placeholder="Puerto (1883 / 8883)">
-<input id="s-site" placeholder="mqtt_site_id (ej. test-site)">
-<input id="s-user" placeholder="Usuario">
+<input id="s-site" placeholder="mqtt_site_id (ej. pintuley)">
+<input id="s-user" placeholder="Usuario (vacío = igual al sitio)">
 <input id="s-pass" type="password" placeholder="Contraseña (vacío = no cambiar)">
 <label class="ck"><input type="checkbox" id="s-tls"> TLS</label>
 <label class="ck"><input type="checkbox" id="s-insec"> TLS sin verificar certificado (solo pruebas)</label>
@@ -103,7 +109,12 @@ const pm=$('p-mqtt');pm.textContent='MQTT '+d.mqtt.state;pm.className='pill '+(d
 const pd=$('p-mode');pd.textContent=d.local_allowed?'CONTROL LOCAL HABILITADO':'SERVIDOR MANDA';pd.className='pill '+(d.local_allowed?'wa':'in');
 const po=$('p-ota');po.style.display=d.ota==='inactivo'?'none':'';po.textContent='OTA '+d.ota;
 $('c-def').style.display=d.admin_default?'':'none';
-$('budget').textContent=(d.budget_ma/1000).toFixed(1);$('cfgsrc').textContent=d.site_cfg.valid?('config servidor: '+(d.site_cfg.max_site_current_ma/1000)+' A x '+d.site_cfg.safety_factor):'sin config del servidor (fallback)';
+const BS={servidor:'fijo del servidor',medidor_acometida:'medido en la acometida',fallback_medidor_caido:'RESPALDO (medidor sin lectura)',servidor_sin_capacidad:'fijo (el servidor no informó capacidad de acometida)',fallback_sin_config:'respaldo (sin config del servidor)'};
+$('budget').textContent=(d.budget_ma/1000).toFixed(1);$('cfgsrc').textContent=BS[d.budget_source]||d.budget_source;
+const g=d.grid,gk=$('gkv');gk.innerHTML='';const gl=$('t-gl');gl.innerHTML='';$('t-g').style.display=g.lines?'':'none';
+[['Medidor',g.lines?(g.lines===3?'trifásico':'monofásico L1+L2')+(g.fresh?' · leyendo':' · SIN LECTURA'):'no instalado'],['Total',g.lines?((g.total_w/1000).toFixed(2)+' kW / '+(g.total_va/1000).toFixed(2)+' kVA'):'-'],['Capacidad por línea',g.capacity_ma?(g.capacity_ma/1000)+' A':'no informada por el servidor'],['Recorte DLM',g.limited?'SÍ':'no']].forEach(r=>{const e=document.createElement('div');e.textContent=r[0]+': ';const b=document.createElement('b');b.textContent=r[1];if(r[0]==='Recorte DLM'&&g.limited)b.style.color='var(--amber)';e.appendChild(b);gk.appendChild(e)});
+g.l.forEach((l,k)=>{const tr=document.createElement('tr');td(tr,'L'+(k+1)+(l.ok?'':' ✕'),l.ok?'':'color:var(--red)');td(tr,l.v.toFixed(0));td(tr,l.i.toFixed(1));td(tr,(l.w/1000).toFixed(2));td(tr,l.pf.toFixed(2));td(tr,l.hz.toFixed(1));gl.appendChild(tr)});
+if(first)$('g-lines').value=String(g.lines);
 $('lk').textContent=d.lan_key;$('bc').textContent=d.boot_ctr;
 const tb=$('t-ch');tb.innerHTML='';
 d.chargers.forEach(x=>{const tr=document.createElement('tr');td(tr,'#'+x.id);td(tr,x.online?(ST[x.state]||x.state)+(x.mode==='autonomous'?' (autónomo)':''):'OFFLINE',x.online?'':'color:var(--red)');td(tr,x.online?x.current_a.toFixed(1):'-');td(tr,sesTxt(x));td(tr,x.ip||'-');tb.appendChild(tr)});
@@ -126,6 +137,7 @@ else if(!x.session&&D.local_allowed){const g=document.createElement('div');g.cla
 else if(!x.session){const n=document.createElement('div');n.className='note';n.textContent='El inicio de carga se hace desde la app (servidor). Para pruebas, active "Modo local/pruebas".';c.appendChild(n)}}
 function saveSrv(){const b={host:$('s-host').value,port:$('s-port').value,site:$('s-site').value,user:$('s-user').value,pass:$('s-pass').value,tls:$('s-tls').checked?1:0,tls_insecure:$('s-insec').checked?1:0,ca:$('s-ca').value,clear_ca:$('s-clrca').checked?1:0,auto_req:$('s-auto').checked?1:0,local_mode:$('s-local').checked?1:0};
 post('/api/server',b).then(ok=>{if(ok)alert('Guardado. Reiniciando maestro...')})}
+function setGrid(){post('/api/grid',{lines:$('g-lines').value}).then(ok=>{if(ok)refresh()})}
 function setPass(){post('/api/password',{pass:$('np').value}).then(ok=>{if(ok){alert('Clave cambiada. Vuelva a ingresar.');location.reload()}})}
 setInterval(refresh,1500);refresh();
 </script></body></html>)rawliteral";

@@ -1,5 +1,7 @@
 #include "storage.h"
 
+#include "default_ca.h"
+
 #include <Preferences.h>
 #include <esp_random.h>
 
@@ -59,16 +61,21 @@ void storageBegin() {
     p.putBool("admin_def", true);
   }
 
-  loadStr(p, "mq_host", g_settings.mqttHost, sizeof(g_settings.mqttHost), "");
-  g_settings.mqttPort = p.getUShort("mq_port", 1883);
-  g_settings.mqttTls = p.getBool("mq_tls", false);
+  // Un equipo recién flasheado ya apunta al servidor de producción (build
+  // flags en platformio.ini + CA embebida): en sitio solo falta sitio/usuario/clave.
+  loadStr(p, "mq_host", g_settings.mqttHost, sizeof(g_settings.mqttHost), PINTUEV_DEFAULT_MQTT_HOST);
+  g_settings.mqttPort = p.getUShort("mq_port", PINTUEV_DEFAULT_MQTT_PORT);
+  g_settings.mqttTls = p.getBool("mq_tls", PINTUEV_DEFAULT_MQTT_TLS != 0);
   g_settings.mqttTlsInsecure = p.getBool("mq_tls_insec", false);
   loadStr(p, "mq_user", g_settings.mqttUser, sizeof(g_settings.mqttUser), "");
   loadStr(p, "mq_pass", g_settings.mqttPass, sizeof(g_settings.mqttPass), "");
-  loadStr(p, "site_id", g_settings.siteId, sizeof(g_settings.siteId), "test-site");
+  loadStr(p, "site_id", g_settings.siteId, sizeof(g_settings.siteId), "");
   g_settings.autoRequestOnPlug = p.getBool("auto_req", false);
   g_settings.localMode = p.getBool("local_mode", false);
-  g_settings.caPem = p.getString("mq_ca", "");
+  // isKey: "borrar CA" guarda "" a propósito, y eso NO debe volver a la embebida.
+  g_settings.caPem = p.isKey("mq_ca") ? p.getString("mq_ca", "") : String(DEFAULT_MQTT_CA_PEM);
+  g_settings.gridLines = p.getUChar("grid_lines", 0);
+  if (g_settings.gridLines != 2 && g_settings.gridLines != 3) g_settings.gridLines = 0;
 
   memset(&g_siteCfg, 0, sizeof(g_siteCfg));
   if (p.getBytesLength("site_cfg") == sizeof(SiteConfig)) {
@@ -91,8 +98,8 @@ void saveSettings() {
   p.putString("site_id", g_settings.siteId);
   p.putBool("auto_req", g_settings.autoRequestOnPlug);
   p.putBool("local_mode", g_settings.localMode);
-  if (g_settings.caPem.length() > 0) p.putString("mq_ca", g_settings.caPem);
-  else p.remove("mq_ca");
+  p.putString("mq_ca", g_settings.caPem);
+  p.putUChar("grid_lines", g_settings.gridLines);
   p.end();
 }
 

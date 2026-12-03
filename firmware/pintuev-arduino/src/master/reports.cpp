@@ -4,6 +4,7 @@
 #include <ArduinoJson.h>
 
 #include "app_config.h"
+#include "grid.h"
 #include "lan.h"
 #include "sessions.h"
 #include "uplink.h"
@@ -18,6 +19,44 @@ namespace {
 uint32_t s_lastBatchMs = 0;
 uint32_t s_lastInventoryMs = 0;
 bool s_inventoryDirty = true;
+uint32_t s_lastGridMs = 0;
+
+// central/grid: lectura de la acometida + presupuesto EV resultante. QoS 0,
+// sin retain: es telemetría, la siguiente llega en GRID_REPORT_MS.
+void publishGrid() {
+  GridSnapshot g;
+  gridSnapshot(g);
+  JsonDocument doc;
+  doc["mode"] = gridModeText(g.lines);
+  doc["lines"] = g.lines;
+  doc["fresh"] = g.fresh;
+  doc["total_w"] = (int32_t)lroundf(g.totalW);
+  doc["total_va"] = (int32_t)lroundf(g.totalVa);
+  JsonArray arr = doc["l"].to<JsonArray>();
+  for (uint8_t k = 0; k < g.lines; k++) {
+    const GridLine& l = g.l[k];
+    JsonObject o = arr.add<JsonObject>();
+    o["n"] = k + 1;
+    o["ok"] = l.ok;
+    o["v"] = roundf(l.v * 10.0f) / 10.0f;
+    o["i"] = roundf(l.i * 100.0f) / 100.0f;
+    o["w"] = (int32_t)lroundf(l.w);
+    o["pf"] = roundf(l.pf * 100.0f) / 100.0f;
+    o["hz"] = roundf(l.hz * 10.0f) / 10.0f;
+  }
+  uint32_t evMa = 0;
+  for (uint8_t id = 1; id <= MAX_CHARGERS; id++) {
+    if (chargerOnline(id)) evMa += g_chargers[id].tel.current_ma;
+  }
+  doc["ev_ma"] = evMa;
+  doc["budget_ma"] = sessionsBudgetMa();
+  doc["budget_source"] = sessionsBudgetSource();
+  doc["limited"] = sessionsGridLimited();
+  doc["capacity_ma"] = g_siteCfg.siteCapacityMa;
+  char buf[640];
+  const size_t n = serializeJson(doc, buf, sizeof(buf));
+  if (n > 0 && n < sizeof(buf)) uplinkPublish("central/grid", buf, 0, false);
+}
 
 void putU16(uint8_t* p, uint16_t v) {
   p[0] = v & 0xFF;
@@ -127,6 +166,10 @@ void reportsLoop() {
     for (uint8_t id = 1; id <= MAX_CHARGERS; id++) {
       if (chargerOnline(id)) publishDetail(id);
     }
+  }
+  if (gridEnabled() && since(s_lastGridMs) >= GRID_REPORT_MS) {
+    s_lastGridMs = millis();
+    publishGrid();
   }
   if (since(s_lastInventoryMs) >= INVENTORY_PERIOD_MS ||
       (s_inventoryDirty && since(s_lastInventoryMs) >= INVENTORY_MIN_GAP_MS)) {

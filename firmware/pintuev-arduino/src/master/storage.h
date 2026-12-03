@@ -28,6 +28,7 @@ struct Settings {
   bool autoRequestOnPlug;
   bool localMode;        // "modo local/pruebas": habilita inicio desde la web con servidor configurado
   String caPem;          // CA del broker (PEM), vacío = sin CA
+  uint8_t gridLines;     // medidor de acometida: 0 = no, 2 = monofásico L1+L2, 3 = trifásico (grid.h)
 };
 
 // Última config recibida en sites/{site}/central/config (retained).
@@ -37,6 +38,10 @@ struct SiteConfig {
   float safetyFactor;
   uint32_t staticFallbackMa;
   uint32_t tariffPerKwh;
+  // Capacidad física de la acometida POR LÍNEA (breaker/trafo), en mA. Con
+  // medidor de acometida el presupuesto EV se limita a esta × safety_factor
+  // menos lo que ya consume cada línea. 0 = no informada.
+  uint32_t siteCapacityMa;
 };
 
 enum class SessionPhase : uint8_t { NONE = 0, ACTIVE = 1, STOPPING = 2 };

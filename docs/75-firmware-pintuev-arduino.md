@@ -65,7 +65,19 @@ Por defecto, enchufar el carro **no** pide autorización: la carga se inicia des
 - Verificado: compilan los dos firmwares (`pio run`). Pasan los tests de API (unit, integración, e2e) y el typecheck y lint de web. La lógica de sesión y la máquina J1772 del cargador se probaron en el computador.
 - **No probado en hardware:** la calibración del CP, el relé, el cableado del PZEM, y el flujo completo maestro ↔ cargador ↔ servidor. Es lo primero que hay que hacer con los equipos.
 - Pendiente:
-  - timeout de despliegues OTA que quedan en `pending`;
   - adaptador S3 para guardar los binarios;
-  - firma de binarios con Secure Boot v2;
-  - integrar la subestación, para que el reparto use el consumo no-EV.
+  - firma de binarios con Secure Boot v2.
+
+## v2.1: medidor de acometida y DLM (de legacy/MAESTROS3)
+
+La versión que nos pasaron después (`legacy/MAESTROS3.ino.txt`) agregó al maestro 2–3 PZEM-004T midiendo la acometida y una gestión dinámica de carga (DLM) por kVA del transformador. En v2 se portó así:
+
+- **Mismo cableado:** L1 RX16/TX17 (Serial1), L2 RX18/TX8 (Serial2), L3 RX13/TX14 (Serial1, alternado con L1). La lectura corre en una tarea propia (`grid.cpp`) para no frenar el CMD de 250 ms a los cargadores.
+- **Activación:** panel del maestro → "Red eléctrica" (o serial `grid 2` / `grid 3`). Por defecto está apagado (`grid 0`), y el presupuesto sigue siendo el fijo del servidor.
+- **Capacidad:** en amperios por línea, desde el servidor (`site_capacity_ma` en `central/config`; hoy se fija con `pnpm provision site --capacity-a`). Para pasar de kVA del trafo: monofásico 240 V → `kVA × 1000 / 240`; trifásico 208 V → `kVA × 1000 / (√3 × 208)`.
+- **Diferencias con MAESTROS3, a propósito:**
+  - Si un PZEM no responde, MAESTROS3 lo cuenta como 0 kVA (red "libre" → los cargadores suben). En v2 el presupuesto baja al de respaldo (`static_fallback_current_ma`).
+  - En vez de pasos fijos por exceso de kVA, el presupuesto es `I_EV + min_línea(capacidad × factor − I_línea)`: baja de inmediato y sube a 2 A/s, sin depender de que el carro ya haya aplicado el PWM anterior.
+  - Se reparte con el algoritmo de siempre (FIFO, mínimo 6 A, pausas), no recortando a todos por igual.
+- **Telemetría:** `central/grid` cada 5 s → tarjeta "Red eléctrica" en Admin → Firmware.
+- **Servidor por defecto:** un maestro recién flasheado ya apunta a producción (`65-108-241-112.sslip.io:8883`, TLS, CA embebida en `src/master/default_ca.h`). En sitio solo falta poner sitio, usuario (= sitio) y clave. Al cambiar de dominio: `platformio.ini` (`PINTUEV_DEFAULT_MQTT_HOST`) y, si cambia la CA, `scripts/update-default-ca.sh`.

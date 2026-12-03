@@ -5,6 +5,7 @@
 #include <WiFi.h>
 
 #include "app_config.h"
+#include "grid.h"
 #include "lan.h"
 #include "ota.h"
 #include "sessions.h"
@@ -62,6 +63,29 @@ void handleStatus() {
   doc["local_mode"] = g_settings.localMode;
   doc["local_allowed"] = sessionsLocalAllowed();
   doc["budget_ma"] = sessionsBudgetMa();
+  doc["budget_source"] = sessionsBudgetSource();
+  {
+    GridSnapshot g;
+    gridSnapshot(g);
+    JsonObject go = doc["grid"].to<JsonObject>();
+    go["lines"] = g.lines;
+    go["mode"] = gridModeText(g.lines);
+    go["fresh"] = g.fresh;
+    go["limited"] = sessionsGridLimited();
+    go["total_w"] = g.totalW;
+    go["total_va"] = g.totalVa;
+    go["capacity_ma"] = g_siteCfg.siteCapacityMa;
+    JsonArray la = go["l"].to<JsonArray>();
+    for (uint8_t k = 0; k < g.lines; k++) {
+      JsonObject o = la.add<JsonObject>();
+      o["ok"] = g.l[k].ok;
+      o["v"] = g.l[k].v;
+      o["i"] = g.l[k].i;
+      o["w"] = g.l[k].w;
+      o["pf"] = g.l[k].pf;
+      o["hz"] = g.l[k].hz;
+    }
+  }
   doc["ota"] = otaCentralStateText();
   doc["pending_finished"] = sessionsPendingFinishedCount();
   doc["boot_ctr"] = g_bootCtr;
@@ -86,6 +110,7 @@ void handleStatus() {
   sc["safety_factor"] = g_siteCfg.safetyFactor;
   sc["static_fallback_current_ma"] = g_siteCfg.staticFallbackMa;
   sc["tariff_per_kwh"] = g_siteCfg.tariffPerKwh;
+  sc["site_capacity_ma"] = g_siteCfg.siteCapacityMa;
 
   JsonArray arr = doc["chargers"].to<JsonArray>();
   for (uint8_t id = 1; id <= MAX_CHARGERS; id++) {
@@ -173,6 +198,8 @@ void handleServer() {
   // Contraseña vacía = conservar la guardada (el navegador nunca la conoce).
   if (ok && s_server.arg("pass").length() > 0) ok = copyArg("pass", n.mqttPass, sizeof(n.mqttPass));
   if (!ok) return s_server.send(400, "text/plain", "campo demasiado largo");
+  // En el broker de producción el usuario MQTT ES el site_id: vacío = igual al sitio.
+  if (n.mqttUser[0] == '\0') strlcpy(n.mqttUser, n.siteId, sizeof(n.mqttUser));
   if (n.siteId[0] == '\0' || strchr(n.siteId, '/') || strchr(n.siteId, '+') || strchr(n.siteId, '#')) {
     return s_server.send(400, "text/plain", "mqtt_site_id inválido");
   }
@@ -194,6 +221,14 @@ void handleServer() {
   saveSettings();
   s_server.send(200, "text/plain", "OK");
   scheduleRestart(1000);  // el cliente MQTT se arma con la config al arrancar
+}
+
+void handleGrid() {
+  if (!authorizedPost()) return;
+  const long n = s_server.arg("lines").toInt();
+  if (n != 0 && n != 2 && n != 3) return s_server.send(400, "text/plain", "lines debe ser 0, 2 o 3");
+  gridSetLines((uint8_t)n);  // sin reinicio: la tarea de lectura toma el cambio sola
+  s_server.send(200, "text/plain", "OK");
 }
 
 void handlePassword() {
@@ -218,6 +253,7 @@ void webBegin() {
   s_server.on("/api/control", handleControl);
   s_server.on("/api/server", handleServer);
   s_server.on("/api/password", handlePassword);
+  s_server.on("/api/grid", handleGrid);
   s_server.onNotFound([] {
     if (!authorized()) return;
     s_server.send(404, "text/plain", "No encontrado");

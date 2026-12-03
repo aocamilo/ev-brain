@@ -66,7 +66,9 @@ bool sessionsLocalStart(uint8_t id, float amps, String& err);
 bool sessionsLocalStop(uint8_t id, String& err);
 
 // Consultas
-uint32_t sessionsBudgetMa();
+uint32_t sessionsBudgetMa();          // presupuesto EV vigente (mA), recalculado en cada reparto
+const char* sessionsBudgetSource();   // servidor | medidor_acometida | fallback_medidor_caido | ...
+bool sessionsGridLimited();           // el medidor está recortando por debajo del tope administrativo
 bool sessionsStartedWithin(uint32_t windowMs);
 uint8_t sessionsActiveCount();
 uint8_t sessionsHistoryCount();

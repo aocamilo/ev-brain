@@ -1,5 +1,7 @@
 #include "cli.h"
 
+#include "grid.h"
+
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WiFiManager.h>
@@ -72,7 +74,11 @@ void execute(char* line) {
   else if (strcmp(line, "setpass") == 0) cmdSetPass(args);
   else if (strcmp(line, "setsite") == 0) cmdSetSite(args);
   else if (strcmp(line, "setbroker") == 0) cmdSetBroker(args);
-  else if (strcmp(line, "showkey") == 0) {
+  else if (strcmp(line, "grid") == 0) {
+    const int n = atoi(args);
+    if (*args && (n == 0 || n == 2 || n == 3)) gridSetLines((uint8_t)n);
+    else Serial.println("uso: grid <0|2|3>  (0 = sin medidor, 2 = monofasico L1+L2, 3 = trifasico)");
+  } else if (strcmp(line, "showkey") == 0) {
     char k[2 * LAN_KEY_SIZE + 1];
     lanKeyHex(k);
     Serial.printf("lan_key=%s\n", k);
@@ -83,7 +89,7 @@ void execute(char* line) {
     wm.resetSettings();
     scheduleRestart(500);
   } else if (*line) {
-    Serial.println("Comandos: status | setpass <p> | setsite <id> | setbroker <host> <port> | showkey | factoryreset");
+    Serial.println("Comandos: status | setpass <p> | setsite <id> | setbroker <host> <port> | grid <0|2|3> | showkey | factoryreset");
   }
 }
 
@@ -98,6 +104,17 @@ void printStatus() {
   Serial.printf("auto_request_on_plug=%d modo_local=%d presupuesto=%lu mA OTA=%s finished_pend=%u heap=%lu\n",
                 g_settings.autoRequestOnPlug, g_settings.localMode, (unsigned long)sessionsBudgetMa(),
                 otaCentralStateText(), sessionsPendingFinishedCount(), (unsigned long)ESP.getFreeHeap());
+  if (gridEnabled()) {
+    GridSnapshot g;
+    gridSnapshot(g);
+    Serial.printf("Acometida %s (%s): %.0f W, %.0f VA | presupuesto %s%s\n", gridModeText(g.lines),
+                  g.fresh ? "ok" : "SIN LECTURA", g.totalW, g.totalVa, sessionsBudgetSource(),
+                  sessionsGridLimited() ? " (recortando)" : "");
+    for (uint8_t k = 0; k < g.lines; k++) {
+      Serial.printf("  L%u %s %.1fV %.2fA %.0fW fp %.2f %.1fHz\n", k + 1, g.l[k].ok ? "ok " : "ERR", g.l[k].v,
+                    g.l[k].i, g.l[k].w, g.l[k].pf, g.l[k].hz);
+    }
+  }
   for (uint8_t id = 1; id <= MAX_CHARGERS; id++) {
     const ChargerInfo& c = g_chargers[id];
     const Session& s = g_sessions[id];
