@@ -56,15 +56,19 @@ void readLine(uint8_t idx) {
 }
 
 void gridTask(void*) {
-  s_pzem[0] = new PZEM004Tv30(Serial1, PIN_L1_RX, PIN_L1_TX);
-  s_pzem[1] = new PZEM004Tv30(Serial2, PIN_L2_RX, PIN_L2_TX);
-  s_pzem[2] = new PZEM004Tv30(Serial1, PIN_L3_RX, PIN_L3_TX);
   uint8_t idx = 0;
   for (;;) {
     const uint8_t lines = s_lines;
     if (lines == 0) {
       vTaskDelay(pdMS_TO_TICKS(1000));
       continue;
+    }
+    // Los UART/pines se tocan SOLO cuando el medidor se activa: con el
+    // medidor apagado el maestro no configura nada en esos GPIO.
+    if (!s_pzem[0]) {
+      s_pzem[0] = new PZEM004Tv30(Serial1, PIN_L1_RX, PIN_L1_TX);
+      s_pzem[1] = new PZEM004Tv30(Serial2, PIN_L2_RX, PIN_L2_TX);
+      s_pzem[2] = new PZEM004Tv30(Serial1, PIN_L3_RX, PIN_L3_TX);
     }
     if (idx >= lines) idx = 0;
     readLine(idx);
@@ -83,9 +87,15 @@ const char* gridModeText(uint8_t lines) {
   }
 }
 
+// Los pines del medidor (GPIO 8, 13, 14, 16-18) son los de la ESP32-S3. En
+// una ESP32 clásica el GPIO 8 es de la flash interna: tocarlo cuelga el chip.
+#if defined(PINTUEV_INDIVIDUAL) || !defined(CONFIG_IDF_TARGET_ESP32S3)
+#define GRID_UNAVAILABLE 1
+#endif
+
 void gridBegin() {
-#ifdef PINTUEV_INDIVIDUAL
-  // Equipo individual: Serial1 es del PZEM del propio cargador. Sin medidor de acometida.
+#ifdef GRID_UNAVAILABLE
+  // Individual: Serial1 es del PZEM del propio cargador. Chip no S3: pines inválidos.
   s_lines = 0;
   return;
 #endif
@@ -99,9 +109,9 @@ void gridBegin() {
 
 void gridSetLines(uint8_t lines) {
   if (lines != 0 && lines != 2 && lines != 3) return;
-#ifdef PINTUEV_INDIVIDUAL
+#ifdef GRID_UNAVAILABLE
   if (lines != 0) {
-    Serial.println("[GRID] No disponible en el equipo individual");
+    Serial.println("[GRID] No disponible en este equipo (individual o chip que no es ESP32-S3)");
     return;
   }
 #endif

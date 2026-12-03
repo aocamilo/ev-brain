@@ -61,6 +61,26 @@ void cmdSetBroker(char* args) {
   scheduleRestart(500);
 }
 
+// setmqtt <usuario> <clave>: credenciales del broker sin abrir el panel web.
+void cmdSetMqtt(char* args) {
+  char* pass = strchr(args, ' ');
+  if (!*args || !pass) {
+    Serial.println("uso: setmqtt <usuario> <clave>");
+    return;
+  }
+  *pass++ = '\0';
+  while (*pass == ' ') pass++;
+  if (strlen(args) >= sizeof(g_settings.mqttUser) || !*pass || strlen(pass) >= sizeof(g_settings.mqttPass)) {
+    Serial.println("ERROR: usuario o clave inválidos");
+    return;
+  }
+  strlcpy(g_settings.mqttUser, args, sizeof(g_settings.mqttUser));
+  strlcpy(g_settings.mqttPass, pass, sizeof(g_settings.mqttPass));
+  saveSettings();
+  Serial.println("OK, reiniciando para conectar");
+  scheduleRestart(500);
+}
+
 void executeImpl(char* line) {
   while (*line == ' ') line++;
   char* args = strchr(line, ' ');
@@ -74,6 +94,7 @@ void executeImpl(char* line) {
   else if (strcmp(line, "setpass") == 0) cmdSetPass(args);
   else if (strcmp(line, "setsite") == 0) cmdSetSite(args);
   else if (strcmp(line, "setbroker") == 0) cmdSetBroker(args);
+  else if (strcmp(line, "setmqtt") == 0) cmdSetMqtt(args);
   else if (strcmp(line, "grid") == 0) {
     const int n = atoi(args);
     if (*args && (n == 0 || n == 2 || n == 3)) gridSetLines((uint8_t)n);
@@ -89,7 +110,7 @@ void executeImpl(char* line) {
     wm.resetSettings();
     scheduleRestart(500);
   } else if (*line) {
-    Serial.println("Comandos: status | setpass <p> | setsite <id> | setbroker <host> <port> | grid <0|2|3> | showkey | factoryreset");
+    Serial.println("Comandos: status | setpass <p> | setsite <id> | setbroker <host> <port> | setmqtt <user> <pass> | grid <0|2|3> | showkey | factoryreset");
   }
 }
 

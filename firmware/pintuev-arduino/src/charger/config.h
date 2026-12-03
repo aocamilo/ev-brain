@@ -18,9 +18,17 @@ constexpr int PIN_PWM           = 4;   // PWM Control Pilot (etapa directa, no i
 constexpr int PIN_RELE          = 5;   // Contactor, activo en LOW (LOW = cerrado)
 constexpr int PIN_PZEM_RX       = 13;  // a TX del PZEM-004T
 constexpr int PIN_PZEM_TX       = 14;  // a RX del PZEM-004T
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
 constexpr int PIN_ADC_CP        = 8;   // ADC1_CH7, lectura Control Pilot
 constexpr int PIN_SELECTOR_MODO = 9;   // INPUT_PULLUP: LOW = wallbox autónomo, HIGH = esclavo
 constexpr int PIN_LED_RGB       = 48;  // WS2812 integrado
+#else
+// SOLO placas de prueba ESP32 clásica (env *-esp32): allí los GPIO 8/9 son de
+// la flash interna y el 48 no existe. Los equipos reales son ESP32-S3.
+constexpr int PIN_ADC_CP        = 34;  // ADC1_CH6 (solo entrada)
+constexpr int PIN_SELECTOR_MODO = 27;  // INPUT_PULLUP
+constexpr int PIN_LED_RGB       = 2;   // LED de la placa (no es RGB: el patrón no se verá)
+#endif
 
 // --- PWM J1772 / IEC 61851-1 ---
 constexpr uint32_t PWM_FREQ_HZ = 1000;

@@ -81,6 +81,13 @@ export function StartOtaDialog({
               </option>
             ))}
           </NativeSelect>
+          {!releases.isLoading && options.length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              No hay versiones subidas para {target === "central" ? "la central" : "los cargadores"}. Primero súbela en{" "}
+              <b className="text-foreground">Releases de firmware → Subir firmware</b> (al final de esta página), con destino{" "}
+              <b className="text-foreground">{target === "central" ? "central" : "charger"}</b>.
+            </p>
+          )}
         </div>
         <DialogFooter>
           <Button onClick={handleSubmit} disabled={startOta.isPending || options.length === 0}>
