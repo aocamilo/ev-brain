@@ -16,6 +16,7 @@
 // =========================================================================
 #include <Arduino.h>
 #include <WiFi.h>
+#include <esp_mac.h>
 #include <esp_ota_ops.h>
 
 #include "app.h"
@@ -261,7 +262,7 @@ void CHARGER_ENTRY(setup)() {
   WiFi.setSleep(false);  // evita latencia en la recepción UDP
   config_store::ensureSecrets(app.cfg);
   uint8_t mac[6];
-  WiFi.macAddress(mac);
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);  // desde eFuse: válido aunque el WiFi no haya arrancado
   char ssid[32];
   snprintf(ssid, sizeof(ssid), "PINTUEV-CARGADOR-%02X%02X", mac[4], mac[5]);
   apSsid = ssid;
