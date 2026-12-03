@@ -9,12 +9,14 @@
  *       --name "Admin" --role site_admin
  *   docker compose exec api pnpm provision user --site-id conjunto-x --email vecino@gmail.com \
  *       --name "Vecino 101"
+ *   docker compose exec api pnpm provision topup --email vecino@gmail.com --cop 5000000
  *   docker compose exec api pnpm provision list
  *
  * Los usuarios se crean acá porque el auto-registro está bloqueado: quien
  * entra con Google necesita que su email ya exista (ahí Better Auth vincula
  * la cuenta). Los cargadores se registran después desde el panel admin.
  */
+import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 
 const prisma = new PrismaClient();
@@ -106,6 +108,32 @@ async function provisionUser(opts: Record<string, string>) {
   console.log(`${existing ? "actualizado" : "creado"}: ${user.email} (${user.role}) en ${mqttSiteId} — id ${user.id}`);
 }
 
+// Recarga manual (pruebas / "free mode"): queda en el historial de la
+// billetera como un topup confirmado, igual que uno de Wompi, para que el
+// saldo y el historial cuadren. Atómico: transacción + incremento juntos.
+async function topup(opts: Record<string, string>) {
+  const email = need(opts, "email").trim().toLowerCase();
+  const cop = num(opts, "cop", 0);
+  if (!Number.isInteger(cop) || cop <= 0) throw new Error("--cop debe ser un entero de pesos > 0");
+  const amountCents = cop * 100;
+  const user = await prisma.user.findUnique({ where: { email } });
+  if (!user) throw new Error(`no existe el usuario ${email}`);
+  const updated = await prisma.$transaction(async (tx) => {
+    await tx.walletTransaction.create({
+      data: {
+        userId: user.id,
+        amountCents,
+        type: "topup",
+        status: "confirmed",
+        provider: "manual",
+        providerReference: `manual-${randomUUID()}`,
+      },
+    });
+    return tx.user.update({ where: { id: user.id }, data: { balanceCents: { increment: amountCents } } });
+  });
+  console.log(`recarga manual: +$${cop.toLocaleString("es-CO")} a ${email} -> saldo $${(updated.balanceCents / 100).toLocaleString("es-CO")}`);
+}
+
 async function list() {
   const sites = await prisma.site.findMany({ include: { users: true, chargers: true }, orderBy: { createdAt: "asc" } });
   for (const s of sites) {
@@ -120,8 +148,9 @@ async function main() {
   const { cmd, opts } = parseArgs(process.argv.slice(2));
   if (cmd === "site") return provisionSite(opts);
   if (cmd === "user") return provisionUser(opts);
+  if (cmd === "topup") return topup(opts);
   if (cmd === "list") return list();
-  console.log("uso: provision site|user|list [--opciones]  (ver encabezado de prisma/provision.ts)");
+  console.log("uso: provision site|user|topup|list [--opciones]  (ver encabezado de prisma/provision.ts)");
   process.exitCode = 1;
 }
 
