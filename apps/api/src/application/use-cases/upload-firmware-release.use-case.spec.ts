@@ -3,10 +3,11 @@ import { UploadFirmwareReleaseUseCase } from "./upload-firmware-release.use-case
 import { FakeFirmwareReleaseRepository, FakeFirmwareStorage } from "../test-support/fakes";
 import { MAX_FIRMWARE_BYTES } from "../../domain/firmware/firmware-release";
 
-function espImage(size = 2048): Uint8Array {
+function espImage(size = 2048, chipId = 0): Uint8Array {
   const bytes = new Uint8Array(size);
   bytes[0] = 0xe9;
   bytes[1] = 0x05;
+  bytes[12] = chipId; // esp_image_header_t.chip_id: 0 = ESP32, 9 = ESP32-S3
   return bytes;
 }
 
@@ -27,7 +28,7 @@ describe("UploadFirmwareReleaseUseCase", () => {
     const expectedSha = createHash("sha256").update(bytes).digest("hex");
     expect(result).toEqual({
       ok: true,
-      release: expect.objectContaining({ target: "central", version: "2.0.1", sha256: expectedSha, sizeBytes: 2048, notes: "fix OTA" }),
+      release: expect.objectContaining({ target: "central", version: "2.0.1", sha256: expectedSha, sizeBytes: 2048, notes: "fix OTA", chip: "esp32" }),
     });
     if (!result.ok) throw new Error("unreachable");
     expect(storage.files.get(result.release.storagePath)).toBe(bytes);
@@ -76,7 +77,7 @@ describe("UploadFirmwareReleaseUseCase", () => {
     expect(result).toEqual({ ok: false, reason: "invalid_version" });
   });
 
-  it("rejects a duplicate (target, version) without writing a second file", async () => {
+  it("rejects a duplicate (target, version, chip) without writing a second file", async () => {
     const { useCase, storage } = makeSut();
     await useCase.execute({ target: "central", version: "2.0.1", bytes: espImage() });
 
@@ -93,5 +94,16 @@ describe("UploadFirmwareReleaseUseCase", () => {
     const result = await useCase.execute({ target: "charger", version: "2.0.1", bytes: espImage() });
 
     expect(result.ok).toBe(true);
+  });
+
+  // Las placas de prueba (ESP32) y los equipos de la tienda (ESP32-S3) pueden
+  // tener la misma versión: son dos imágenes distintas para el mismo destino.
+  it("allows the same (target, version) for a different chip and records each chip", async () => {
+    const { useCase } = makeSut();
+    const s3 = await useCase.execute({ target: "central", version: "2.1.2", bytes: espImage(2048, 9) });
+    const classic = await useCase.execute({ target: "central", version: "2.1.2", bytes: espImage(2048, 0) });
+
+    expect(s3).toEqual({ ok: true, release: expect.objectContaining({ chip: "esp32s3" }) });
+    expect(classic).toEqual({ ok: true, release: expect.objectContaining({ chip: "esp32" }) });
   });
 });

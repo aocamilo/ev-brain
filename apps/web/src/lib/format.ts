@@ -53,7 +53,7 @@ const FIRMWARE_ERRORS: Record<string, string> = {
   empty_image: "El archivo está vacío.",
   invalid_version: "Versión inválida (ej. 2.0.1).",
   invalid_target: "Destino inválido.",
-  already_exists: "Ya existe un release con ese destino y versión.",
+  already_exists: "Ya existe un release con ese destino, versión y chip.",
   charger_not_found: "El cargador no está registrado en este conjunto.",
   charger_id_not_allowed: "Un release de central no se puede enviar a un cargador.",
   no_chargers: "No hay cargadores registrados en este conjunto.",
@@ -62,4 +62,15 @@ const FIRMWARE_ERRORS: Record<string, string> = {
 
 export function describeFirmwareError(reason: string): string {
   return FIRMWARE_ERRORS[reason] ?? `No se pudo completar la operación (${reason}).`;
+}
+
+/** Nombre legible del chip para el que se compiló un firmware. */
+export function chipLabel(chip: string): string {
+  const labels: Record<string, string> = {
+    esp32: "ESP32 (placa de prueba)",
+    esp32s3: "ESP32-S3",
+    esp32s2: "ESP32-S2",
+    esp32c3: "ESP32-C3",
+  };
+  return labels[chip] ?? chip;
 }

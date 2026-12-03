@@ -10,6 +10,7 @@
  *   docker compose exec api pnpm provision user --site-id conjunto-x --email vecino@gmail.com \
  *       --name "Vecino 101"
  *   docker compose exec api pnpm provision topup --email vecino@gmail.com --cop 5000000
+ *   docker compose exec api pnpm provision firmware-chips   # completa el chip de releases viejos
  *   docker compose exec api pnpm provision list
  *
  * Los usuarios se crean acá porque el auto-registro está bloqueado: quien
@@ -17,6 +18,9 @@
  * la cuenta). Los cargadores se registran después desde el panel admin.
  */
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
+import { detectEspChip } from "../src/domain/firmware/firmware-release";
 import { PrismaClient } from "@prisma/client";
 
 const prisma = new PrismaClient();
@@ -134,6 +138,19 @@ async function topup(opts: Record<string, string>) {
   console.log(`recarga manual: +$${cop.toLocaleString("es-CO")} a ${email} -> saldo $${(updated.balanceCents / 100).toLocaleString("es-CO")}`);
 }
 
+// Releases subidos antes de que se guardara el chip: se lee del binario.
+async function firmwareChips() {
+  const dir = process.env.FIRMWARE_STORAGE_DIR || "./var/firmware";
+  const pending = await prisma.firmwareRelease.findMany({ where: { chip: "desconocido" } });
+  for (const r of pending) {
+    const path = isAbsolute(r.storagePath) ? r.storagePath : join(dir, r.storagePath);
+    const chip = detectEspChip(new Uint8Array(await readFile(path)));
+    await prisma.firmwareRelease.update({ where: { id: r.id }, data: { chip } });
+    console.log(`${r.target} ${r.version}: ${chip}`);
+  }
+  if (pending.length === 0) console.log("(nada que completar)");
+}
+
 async function list() {
   const sites = await prisma.site.findMany({ include: { users: true, chargers: true }, orderBy: { createdAt: "asc" } });
   for (const s of sites) {
@@ -149,6 +166,7 @@ async function main() {
   if (cmd === "site") return provisionSite(opts);
   if (cmd === "user") return provisionUser(opts);
   if (cmd === "topup") return topup(opts);
+  if (cmd === "firmware-chips") return firmwareChips();
   if (cmd === "list") return list();
   console.log("uso: provision site|user|topup|list [--opciones]  (ver encabezado de prisma/provision.ts)");
   process.exitCode = 1;

@@ -31,8 +31,8 @@ export class FirmwareReleasePrismaRepository implements FirmwareReleaseRepositor
     return this.prisma.firmwareRelease.findUnique({ where: { id } });
   }
 
-  async findByTargetAndVersion(target: FirmwareTarget, version: string): Promise<FirmwareReleaseRecord | null> {
-    return this.prisma.firmwareRelease.findUnique({ where: { target_version: { target, version } } });
+  async findByTargetVersionAndChip(target: FirmwareTarget, version: string, chip: string): Promise<FirmwareReleaseRecord | null> {
+    return this.prisma.firmwareRelease.findUnique({ where: { target_version_chip: { target, version, chip } } });
   }
 
   async findAll(): Promise<FirmwareReleaseRecord[]> {

@@ -35,7 +35,7 @@ function makeSut() {
   for (const chargerId of [1, 2]) {
     chargerRepo.seed({ id: `c${chargerId}`, siteId: SITE_ID, chargerId, userId: null, maxCurrentMa: 16_000, status: "enabled" });
   }
-  const base = { sizeBytes: 123_456, sha256: SHA, storagePath: "x.bin", notes: null, createdAt: NOW };
+  const base = { sizeBytes: 123_456, sha256: SHA, storagePath: "x.bin", notes: null, chip: "esp32s3", createdAt: NOW };
   releaseRepo.seed({ id: "rel-central", target: "central", version: "2.0.1", ...base });
   releaseRepo.seed({ id: "rel-charger", target: "charger", version: "2.0.0", ...base });
 
@@ -154,7 +154,7 @@ describe("StartOtaDeploymentUseCase", () => {
       centralStatus: "online",
     });
     const releaseRepo = new FakeFirmwareReleaseRepository();
-    releaseRepo.seed({ id: "rel-charger", target: "charger", version: "2.0.0", sizeBytes: 1, sha256: SHA, storagePath: "x", notes: null, createdAt: NOW });
+    releaseRepo.seed({ id: "rel-charger", target: "charger", version: "2.0.0", sizeBytes: 1, sha256: SHA, storagePath: "x", notes: null, chip: "esp32s3", createdAt: NOW });
     const useCase = new StartOtaDeploymentUseCase(
       siteRepo,
       new FakeChargerRepository(),

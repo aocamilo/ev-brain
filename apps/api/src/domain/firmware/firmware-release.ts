@@ -25,6 +25,27 @@ export function validateFirmwareImage(bytes: Uint8Array): FirmwareImageRejection
   return null;
 }
 
+/** esp_image_header_t.chip_id (u16 LE en el byte 12) -> nombre. */
+const ESP_CHIP_IDS: Record<number, string> = {
+  0: "esp32",
+  2: "esp32s2",
+  5: "esp32c3",
+  9: "esp32s3",
+  12: "esp32c2",
+  13: "esp32c6",
+  16: "esp32h2",
+};
+
+/**
+ * Para qué chip se compiló la imagen. Las placas de prueba (ESP32 clásica)
+ * y los equipos reales (ESP32-S3) tienen imágenes incompatibles: el equipo
+ * rechaza la de otro chip al final de la descarga ("mismatch chip ID").
+ */
+export function detectEspChip(bytes: Uint8Array): string {
+  if (bytes.length < 24 || bytes[0] !== ESP_IMAGE_MAGIC) return "desconocido";
+  return ESP_CHIP_IDS[bytes[12] | (bytes[13] << 8)] ?? "desconocido";
+}
+
 export function isValidFirmwareVersion(version: string): boolean {
   return VERSION_PATTERN.test(version);
 }

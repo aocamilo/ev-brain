@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useUploadFirmwareRelease } from "@/hooks/use-admin-firmware";
 import { ApiError } from "@/lib/api-client";
-import { describeFirmwareError } from "@/lib/format";
+import { chipLabel, describeFirmwareError } from "@/lib/format";
 import { NativeSelect } from "./native-select";
 
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -43,7 +43,7 @@ export function UploadFirmwareDialog() {
 
     try {
       const release = await upload.mutateAsync({ file, target, version: version.trim(), notes: notes.trim() || undefined });
-      toast.success(`Firmware ${release.target} ${release.version} subido.`);
+      toast.success(`Firmware ${release.target} ${release.version} subido · chip ${chipLabel(release.chip)}.`);
       setOpen(false);
       reset();
     } catch (err) {

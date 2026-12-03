@@ -1,6 +1,7 @@
 import { FileCode } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { chipLabel } from "@/lib/format";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useFirmwareReleases } from "@/hooks/use-admin-firmware";
 import { formatBytes, formatDateTime } from "@/lib/format";
@@ -25,6 +26,7 @@ export function FirmwareReleasesTable() {
           <TableRow>
             <TableHead>Destino</TableHead>
             <TableHead>Versión</TableHead>
+            <TableHead>Chip</TableHead>
             <TableHead>Tamaño</TableHead>
             <TableHead>sha256</TableHead>
             <TableHead>Subido</TableHead>
@@ -38,6 +40,7 @@ export function FirmwareReleasesTable() {
                 <Badge variant={release.target === "central" ? "default" : "secondary"}>{release.target === "central" ? "central" : "cargador"}</Badge>
               </TableCell>
               <TableCell className="font-medium">{release.version}</TableCell>
+              <TableCell>{chipLabel(release.chip)}</TableCell>
               <TableCell className="text-muted-foreground">{formatBytes(release.sizeBytes)}</TableCell>
               <TableCell className="font-mono text-xs text-muted-foreground" title={release.sha256}>
                 {release.sha256.slice(0, 12)}…

@@ -104,6 +104,8 @@ export interface FirmwareRelease {
   sha256: string;
   sizeBytes: number;
   notes: string | null;
+  /** esp32 (placas de prueba), esp32s3 (equipos reales), ... */
+  chip: string;
   createdAt: string;
 }
 

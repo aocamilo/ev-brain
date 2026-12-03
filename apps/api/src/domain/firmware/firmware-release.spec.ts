@@ -1,4 +1,5 @@
 import {
+  detectEspChip,
   ESP_IMAGE_MAGIC,
   MAX_FIRMWARE_BYTES,
   isFirmwareTarget,
@@ -87,5 +88,26 @@ describe("normalizeProgressPct", () => {
     expect(normalizeProgressPct("downloading", 140)).toBe(100);
     expect(normalizeProgressPct("downloading", -3)).toBe(0);
     expect(normalizeProgressPct("downloading", "40")).toBe(0);
+  });
+});
+
+describe("detectEspChip", () => {
+  function image(chipId: number): Uint8Array {
+    const b = new Uint8Array(64);
+    b[0] = 0xe9;
+    b[12] = chipId & 0xff; // esp_image_header_t.chip_id (u16 LE)
+    b[13] = chipId >> 8;
+    return b;
+  }
+
+  it("reads the chip from the ESP image header", () => {
+    expect(detectEspChip(image(0))).toBe("esp32");
+    expect(detectEspChip(image(9))).toBe("esp32s3");
+    expect(detectEspChip(image(5))).toBe("esp32c3");
+  });
+
+  it("returns 'desconocido' for an unknown id or a truncated header", () => {
+    expect(detectEspChip(image(0x7777))).toBe("desconocido");
+    expect(detectEspChip(new Uint8Array([0xe9, 0x05]))).toBe("desconocido");
   });
 });

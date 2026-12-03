@@ -244,11 +244,15 @@ model FirmwareRelease {
   // el binario nunca vive en la base de datos.
   storagePath String
   notes       String?
+  // Chip para el que se compiló (esp32 = placas de prueba, esp32s3 = equipos
+  // reales), leído del encabezado de la imagen al subirla. Una misma versión
+  // puede existir para dos chips: son imágenes distintas.
+  chip        String         @default("desconocido")
   createdAt   DateTime       @default(now())
 
   deployments OtaDeployment[]
 
-  @@unique([target, version])
+  @@unique([target, version, chip])
 }
 
 model OtaDeployment {

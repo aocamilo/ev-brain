@@ -3,6 +3,7 @@ import { Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { chipLabel } from "@/lib/format";
 import { Label } from "@/components/ui/label";
 import { useFirmwareReleases, useStartOta } from "@/hooks/use-admin-firmware";
 import { ApiError } from "@/lib/api-client";
@@ -76,7 +77,7 @@ export function StartOtaDialog({
             {options.length === 0 && <option value="">Sin releases para este destino</option>}
             {options.map((release) => (
               <option key={release.id} value={release.id}>
-                {release.version}
+                {release.version} · {chipLabel(release.chip)}
                 {release.notes ? ` — ${release.notes}` : ""}
               </option>
             ))}

@@ -10,7 +10,7 @@ async function makeSut() {
   const signer = new FakeFirmwareUrlSigner();
   const clock = new FakeClock(NOW);
   const storagePath = await storage.save("central/2.0.1.bin", new Uint8Array([0xe9, 1, 2, 3]));
-  releaseRepo.seed({ id: "rel-1", target: "central", version: "2.0.1", sha256: "a".repeat(64), sizeBytes: 4, storagePath, notes: null, createdAt: NOW });
+  releaseRepo.seed({ id: "rel-1", target: "central", version: "2.0.1", sha256: "a".repeat(64), sizeBytes: 4, storagePath, notes: null, chip: "esp32s3", createdAt: NOW });
   const useCase = new GetFirmwareDownloadUseCase(releaseRepo, storage, signer, clock);
   return { useCase, storage, clock };
 }

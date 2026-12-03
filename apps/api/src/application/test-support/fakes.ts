@@ -398,7 +398,7 @@ export class FakeFirmwareReleaseRepository implements FirmwareReleaseRepository 
   }
 
   async create(input: CreateFirmwareReleaseInput): Promise<CreateFirmwareReleaseResult> {
-    if (this.releases.some((r) => r.target === input.target && r.version === input.version)) {
+    if (this.releases.some((r) => r.target === input.target && r.version === input.version && r.chip === input.chip)) {
       return { ok: false, reason: "already_exists" };
     }
     const release: FirmwareReleaseRecord = { id: `release-${this.releases.length + 1}`, createdAt: this.now(), ...input };
@@ -410,8 +410,8 @@ export class FakeFirmwareReleaseRepository implements FirmwareReleaseRepository 
     return this.releases.find((r) => r.id === id) ?? null;
   }
 
-  async findByTargetAndVersion(target: FirmwareTarget, version: string): Promise<FirmwareReleaseRecord | null> {
-    return this.releases.find((r) => r.target === target && r.version === version) ?? null;
+  async findByTargetVersionAndChip(target: FirmwareTarget, version: string, chip: string): Promise<FirmwareReleaseRecord | null> {
+    return this.releases.find((r) => r.target === target && r.version === version && r.chip === chip) ?? null;
   }
 
   async findAll(): Promise<FirmwareReleaseRecord[]> {

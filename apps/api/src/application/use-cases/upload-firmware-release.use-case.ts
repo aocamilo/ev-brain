@@ -1,5 +1,6 @@
 import { createHash } from "crypto";
 import {
+  detectEspChip,
   FirmwareImageRejection,
   isFirmwareTarget,
   isValidFirmwareVersion,
@@ -32,16 +33,17 @@ export class UploadFirmwareReleaseUseCase {
     const rejection = validateFirmwareImage(input.bytes);
     if (rejection) return { ok: false, reason: rejection };
 
+    const chip = detectEspChip(input.bytes);
     // Chequeo previo para no escribir a disco un binario que la unique
-    // (target, version) igual va a rechazar.
-    if (await this.releaseRepo.findByTargetAndVersion(input.target, input.version)) {
+    // (target, version, chip) igual va a rechazar.
+    if (await this.releaseRepo.findByTargetVersionAndChip(input.target, input.version, chip)) {
       return { ok: false, reason: "already_exists" };
     }
 
     // El sha256 lo calcula SIEMPRE el servidor: es lo que la central
     // verifica antes de aplicar la imagen, no se le cree al cliente.
     const sha256 = createHash("sha256").update(input.bytes).digest("hex");
-    const storagePath = await this.storage.save(`${input.target}/${input.version}-${sha256.slice(0, 12)}.bin`, input.bytes);
+    const storagePath = await this.storage.save(`${input.target}/${input.version}-${chip}-${sha256.slice(0, 12)}.bin`, input.bytes);
 
     const result = await this.releaseRepo.create({
       target: input.target,
@@ -50,6 +52,7 @@ export class UploadFirmwareReleaseUseCase {
       sizeBytes: input.bytes.length,
       storagePath,
       notes: input.notes?.trim() ? input.notes.trim() : null,
+      chip,
     });
     if (!result.ok) {
       // Carrera con otra subida de la misma versión: no dejar el archivo huérfano.
