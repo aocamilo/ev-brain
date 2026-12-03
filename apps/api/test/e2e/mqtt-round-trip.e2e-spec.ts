@@ -80,6 +80,7 @@ describe("MQTT round-trip against a real broker and a real API instance", () => 
       safety_factor: 0.9, // number, no string -- hallazgo #10
       static_fallback_current_ma: 60_000,
       tariff_per_kwh: 900,
+      site_capacity_ma: 140000,
     });
   });
 

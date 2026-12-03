@@ -4,6 +4,7 @@ import { MqttConnectionService } from "./mqtt-connection.service";
 import { MqttCentralGateway } from "./mqtt-central-gateway";
 import { MqttActivityLogService } from "./mqtt-activity-log.service";
 import { ChargerTelemetryDetailService } from "./charger-telemetry-detail.service";
+import { GridTelemetryService } from "./grid-telemetry.service";
 
 /**
  * Solo la conexión y el gateway de publicación. El router (que además
@@ -19,8 +20,9 @@ import { ChargerTelemetryDetailService } from "./charger-telemetry-detail.servic
     MqttConnectionService,
     MqttActivityLogService,
     ChargerTelemetryDetailService,
+    GridTelemetryService,
     { provide: CENTRAL_GATEWAY, useClass: MqttCentralGateway },
   ],
-  exports: [MqttConnectionService, MqttActivityLogService, ChargerTelemetryDetailService, CENTRAL_GATEWAY],
+  exports: [MqttConnectionService, MqttActivityLogService, ChargerTelemetryDetailService, GridTelemetryService, CENTRAL_GATEWAY],
 })
 export class MqttGatewayModule {}

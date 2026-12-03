@@ -159,7 +159,33 @@ export interface ChargerDevice {
   telemetry: ChargerTelemetryDetail | null;
 }
 
+export interface GridLineReading {
+  n: number;
+  ok: boolean;
+  v: number | null;
+  i: number | null;
+  w: number | null;
+  pf: number | null;
+  hz: number | null;
+}
+
+/** Acometida medida por el maestro (central/grid). */
+export interface GridReading {
+  mode: string | null;
+  fresh: boolean;
+  totalW: number | null;
+  totalVa: number | null;
+  lines: GridLineReading[];
+  evMa: number | null;
+  budgetMa: number | null;
+  budgetSource: string | null;
+  limited: boolean;
+  capacityMa: number | null;
+  receivedAt: string;
+}
+
 export interface SiteDevices {
   central: { status: string; fwVersion: string | null; lastSeenAt: string | null };
   chargers: ChargerDevice[];
+  grid: GridReading | null;
 }

@@ -7,6 +7,7 @@ describe("toCentralConfig", () => {
       safetyFactor: 0.9,
       staticFallbackCurrentMa: 60_000,
       pricePerKwhCents: 900,
+      siteCapacityMa: 140_000,
     });
 
     expect(config).toEqual({
@@ -14,6 +15,9 @@ describe("toCentralConfig", () => {
       safety_factor: 0.9,
       static_fallback_current_ma: 60_000,
       tariff_per_kwh: 900,
+      // Capacidad por línea de la acometida: el maestro con medidor (PZEM)
+      // limita el presupuesto EV a esto × safety_factor − consumo medido.
+      site_capacity_ma: 140_000,
     });
   });
 
@@ -23,6 +27,7 @@ describe("toCentralConfig", () => {
       safetyFactor: 0.9,
       staticFallbackCurrentMa: 60_000,
       pricePerKwhCents: 900,
+      siteCapacityMa: 140_000,
     });
 
     expect(typeof config.safety_factor).toBe("number");

@@ -13,6 +13,7 @@ export type TopicKind =
   | "central_ota_status"
   | "central_inventory"
   | "central_telemetry_detail"
+  | "central_grid"
   | "server_auth_request"
   | "server_auth_response"
   | "server_commands_stop"
@@ -28,6 +29,7 @@ const TEMPLATES: Record<TopicKind, string> = {
   central_ota_status: "sites/{site_id}/central/ota/status",
   central_inventory: "sites/{site_id}/central/inventory",
   central_telemetry_detail: "sites/{site_id}/central/telemetry/detail",
+  central_grid: "sites/{site_id}/central/grid",
   server_auth_request: "sites/{site_id}/server/auth/request",
   server_auth_response: "sites/{site_id}/server/auth/response",
   server_commands_stop: "sites/{site_id}/server/commands/stop",

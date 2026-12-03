@@ -72,6 +72,7 @@ describe("Admin config/chargers against a real broker and a real API instance", 
       safety_factor: 0.8, // number, no string -- hallazgo #10, revalidado en esta segunda puerta
       static_fallback_current_ma: 50_000,
       tariff_per_kwh: 950,
+      site_capacity_ma: 140000,
     });
 
     const site = await testPrisma.site.findUnique({ where: { id: SITE_ID } });

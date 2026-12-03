@@ -43,6 +43,7 @@ describe("UpdateSiteConfigUseCase", () => {
           safety_factor: 0.8,
           static_fallback_current_ma: 50_000,
           tariff_per_kwh: 950,
+          site_capacity_ma: 140_000,
         },
       },
     ]);

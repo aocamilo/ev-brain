@@ -1,6 +1,7 @@
 import { MqttRouterService } from "./mqtt-router.service";
 import { MqttConnectionService, MessageListener } from "./mqtt-connection.service";
 import { ChargerTelemetryDetailService } from "./charger-telemetry-detail.service";
+import { GridTelemetryService } from "./grid-telemetry.service";
 import { AuthorizeChargeUseCase } from "../../application/use-cases/authorize-charge.use-case";
 import { SettleChargingSessionUseCase } from "../../application/use-cases/settle-charging-session.use-case";
 import { RecordTelemetryBatchUseCase } from "../../application/use-cases/record-telemetry-batch.use-case";
@@ -38,6 +39,7 @@ function makeSut() {
   const recordOtaStatus = { execute: jest.fn().mockResolvedValue({ ok: true, updated: 1 }) };
   const recordInventory = { execute: jest.fn().mockResolvedValue(undefined) };
   const telemetryDetail = new ChargerTelemetryDetailService();
+  const gridTelemetry = new GridTelemetryService();
 
   const router = new MqttRouterService(
     connection as unknown as MqttConnectionService,
@@ -48,9 +50,10 @@ function makeSut() {
     recordOtaStatus as unknown as RecordOtaStatusUseCase,
     recordInventory as unknown as RecordCentralInventoryUseCase,
     telemetryDetail,
+    gridTelemetry,
   );
   router.onModuleInit();
-  return { connection, recordCentralStatus, settleSession, recordOtaStatus, recordInventory, telemetryDetail };
+  return { connection, recordCentralStatus, settleSession, recordOtaStatus, recordInventory, telemetryDetail, gridTelemetry };
 }
 
 /** dispatch es async detrás de un listener síncrono: dejar correr la microtask queue. */
@@ -80,6 +83,7 @@ describe("MqttRouterService", () => {
         { topic: "sites/+/central/ota/status", qos: 1 },
         { topic: "sites/+/central/inventory", qos: 1 },
         { topic: "sites/+/central/telemetry/detail", qos: 0 },
+        { topic: "sites/+/central/grid", qos: 0 },
       ]),
     );
   });
@@ -178,6 +182,30 @@ describe("MqttRouterService", () => {
     await flush();
 
     expect(telemetryDetail.getLatest("s1")).toEqual([expect.objectContaining({ chargerId: 3, currentA: 15.5, powerW: 3500 })]);
+  });
+
+  it("stores central/grid (acometida + DLM) in memory, per site", async () => {
+    const { connection, gridTelemetry } = makeSut();
+
+    connection.emit("sites/s1/central/grid", {
+      mode: "monofasico_2l", lines: 2, fresh: true, total_w: 5200, total_va: 5600,
+      l: [
+        { n: 1, ok: true, v: 121.5, i: 24.1, w: 2700, pf: 0.93, hz: 60 },
+        { n: 2, ok: true, v: 120.9, i: 22.0, w: 2500, pf: 0.94, hz: 60 },
+      ],
+      ev_ma: 16000, budget_ma: 20000, budget_source: "medidor_acometida", limited: true, capacity_ma: 50000,
+    });
+    await flush();
+
+    const grid = gridTelemetry.getLatest("s1");
+    expect(grid).toEqual(expect.objectContaining({
+      mode: "monofasico_2l", fresh: true, totalW: 5200, evMa: 16000, budgetMa: 20000, limited: true, capacityMa: 50000,
+    }));
+    expect(grid?.lines).toEqual([
+      { n: 1, ok: true, v: 121.5, i: 24.1, w: 2700, pf: 0.93, hz: 60 },
+      { n: 2, ok: true, v: 120.9, i: 22.0, w: 2500, pf: 0.94, hz: 60 },
+    ]);
+    expect(gridTelemetry.getLatest("otro")).toBeNull();
   });
 
   it("survives a malformed JSON payload without throwing out of the listener", async () => {

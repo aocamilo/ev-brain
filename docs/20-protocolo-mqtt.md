@@ -19,6 +19,7 @@ sites/{site_id}/central/substation
 sites/{site_id}/central/alarms
 sites/{site_id}/central/inventory            (retained)
 sites/{site_id}/central/telemetry/detail
+sites/{site_id}/central/grid
 sites/{site_id}/central/ota/status
 
 sites/{site_id}/server/auth/request
@@ -47,8 +48,10 @@ El backend persiste `fw_version` en `Site.centralFwVersion` cuando viene (el LWT
 Configuración de carga máxima (punto 1 de los requisitos). Al ser `retained`, una central que reinicia la recibe inmediatamente al suscribirse, sin esperar acción del servidor.
 
 ```json
-{ "max_site_current_ma": 120000, "safety_factor": 0.9, "static_fallback_current_ma": 60000, "tariff_per_kwh": 900 }
+{ "max_site_current_ma": 120000, "safety_factor": 0.9, "static_fallback_current_ma": 60000, "tariff_per_kwh": 900, "site_capacity_ma": 140000 }
 ```
+
+`site_capacity_ma` es la capacidad física **por línea** de la acometida (breaker/transformador). Solo la usa el maestro Arduino con medidor de acometida (ver `central/grid`); la central MicroPython la ignora.
 
 ### `sites/{site_id}/server/auth/request` (central → servidor, QoS 1)
 
@@ -136,6 +139,24 @@ Lectura detallada de un cargador (un mensaje por cargador), para diagnóstico en
 
 **No se persiste**: la API guarda en memoria solo la última lectura por (sitio, cargador) (`ChargerTelemetryDetailService`) y la expone en `GET /admin/sites/:siteId/devices`. La historia de consumo sigue siendo `telemetry/batch`.
 
+### `sites/{site_id}/central/grid` (central → servidor, QoS 0, cada 5 s)
+
+Solo lo publica un maestro con medidor de acometida (PZEM-004T en L1/L2[/L3], `grid 2|3`). Lectura por línea y presupuesto EV que el maestro está aplicando (gestión dinámica de carga, [50-algoritmo-reparto-carga.md](./50-algoritmo-reparto-carga.md)).
+
+```json
+{
+  "mode": "monofasico_2l", "lines": 2, "fresh": true, "total_w": 5200, "total_va": 5600,
+  "l": [ { "n": 1, "ok": true, "v": 121.5, "i": 24.1, "w": 2700, "pf": 0.93, "hz": 60.0 },
+         { "n": 2, "ok": true, "v": 120.9, "i": 22.0, "w": 2500, "pf": 0.94, "hz": 60.0 } ],
+  "ev_ma": 16000, "budget_ma": 20000, "budget_source": "medidor_acometida", "limited": true, "capacity_ma": 50000
+}
+```
+
+- `fresh=false`: alguna línea sin lectura reciente (10 s). El maestro baja el presupuesto a `static_fallback_current_ma`: nunca supone que la red está libre.
+- `budget_source`: `medidor_acometida` | `servidor` (sin medidor) | `servidor_sin_capacidad` (falta `site_capacity_ma`) | `fallback_medidor_caido` | `fallback_sin_config`.
+
+**No se persiste**: la API guarda la última lectura por sitio en memoria (`GridTelemetryService`) y la expone como `grid` en `GET /admin/sites/:siteId/devices` (tarjeta "Red eléctrica" en Admin → Firmware).
+
 ### `sites/{site_id}/server/ota/command` (servidor → central, QoS 1, NO retained)
 
 Orden de actualización de firmware (ver flujo en [70-operacion-y-despliegue.md](./70-operacion-y-despliegue.md#actualización-remota-de-firmware-ota)).
@@ -179,6 +200,7 @@ Progreso/resultado de una OTA, por dispositivo.
 | `substation`, `alarms` | 1 | No | Las alarmas no se pueden perder. |
 | `inventory` | 1 | Sí | La API debe conocer versiones/estado de los dispositivos apenas se conecta. |
 | `telemetry/detail` | 0 | No | Diagnóstico en vivo; solo importa la última lectura. |
+| `grid` | 0 | No | Diagnóstico en vivo de la acometida; el control (DLM) es local en el maestro. |
 | `ota/command` | 1 | No | Debe llegar, pero nunca re-ejecutarse al reconectar. |
 | `ota/status` | 1 | No | El resultado de una actualización no se puede perder; el backend es idempotente. |
 

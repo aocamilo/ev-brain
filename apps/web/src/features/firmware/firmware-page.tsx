@@ -7,6 +7,7 @@ import { useAdminSite } from "@/hooks/use-admin-site";
 import { FirmwareReleasesTable } from "./firmware-releases-table";
 import { OtaDeploymentsTable } from "./ota-deployments-table";
 import { SiteDevicesTable } from "./site-devices-table";
+import { GridCard } from "./grid-card";
 import { StartOtaDialog } from "./start-ota-dialog";
 import { UploadFirmwareDialog } from "./upload-firmware-dialog";
 
@@ -44,6 +45,8 @@ export function FirmwarePage() {
               <SiteDevicesTable siteId={site.id} />
             </CardContent>
           </Card>
+
+          <GridCard siteId={site.id} />
 
           <Card className="animate-in fade-in slide-in-from-bottom-1 duration-300 delay-75">
             <CardHeader>

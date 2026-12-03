@@ -23,6 +23,7 @@ import { StartOtaDeploymentUseCase } from "../../application/use-cases/start-ota
 import { ListOtaDeploymentsUseCase } from "../../application/use-cases/list-ota-deployments.use-case";
 import { GetSiteDevicesUseCase } from "../../application/use-cases/get-site-devices.use-case";
 import { ChargerTelemetryDetailService } from "../mqtt/charger-telemetry-detail.service";
+import { GridTelemetryService } from "../mqtt/grid-telemetry.service";
 import { SessionGuard } from "./auth/session.guard";
 import { SiteAdminGuard } from "./auth/site-admin.guard";
 import { AuthenticatedUser, CurrentUser } from "./auth/current-user.decorator";
@@ -53,6 +54,7 @@ export class AdminFirmwareController {
     private readonly listDeployments: ListOtaDeploymentsUseCase,
     private readonly getSiteDevices: GetSiteDevicesUseCase,
     private readonly telemetryDetail: ChargerTelemetryDetailService,
+    private readonly gridTelemetry: GridTelemetryService,
   ) {}
 
   @Post("firmware/releases")
@@ -104,6 +106,8 @@ export class AdminFirmwareController {
     return {
       central: result.devices.central,
       chargers: result.devices.chargers.map((charger) => ({ ...charger, telemetry: details.get(charger.chargerId) ?? null })),
+      // Acometida medida por el maestro (PZEM) y presupuesto EV que aplica; null si no reporta.
+      grid: this.gridTelemetry.getLatest(site?.mqttSiteId ?? ""),
     };
   }
 

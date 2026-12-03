@@ -12,6 +12,7 @@ import {
   RecordCentralInventoryUseCase,
 } from "../../application/use-cases/record-central-inventory.use-case";
 import { ChargerTelemetryDetailService } from "./charger-telemetry-detail.service";
+import { GridTelemetryService } from "./grid-telemetry.service";
 
 /**
  * Despacha cada mensaje entrante al caso de uso que corresponde. Un
@@ -34,6 +35,7 @@ export class MqttRouterService implements OnModuleInit {
     private readonly recordOtaStatus: RecordOtaStatusUseCase,
     private readonly recordInventory: RecordCentralInventoryUseCase,
     private readonly telemetryDetail: ChargerTelemetryDetailService,
+    private readonly gridTelemetry: GridTelemetryService,
   ) {}
 
   onModuleInit() {
@@ -53,6 +55,7 @@ export class MqttRouterService implements OnModuleInit {
     // Retained: al (re)conectar la API recibe el último inventario de cada central.
     this.connection.subscribe(topicPattern("central_inventory"), 1);
     this.connection.subscribe(topicPattern("central_telemetry_detail"), 0);
+    this.connection.subscribe(topicPattern("central_grid"), 0);
     // central/config queda deliberadamente FUERA: es retained y lo publica
     // esta misma API -- suscribirse con # se auto-alimentaría en cada
     // reconexión.
@@ -152,6 +155,12 @@ export class MqttRouterService implements OnModuleInit {
       if (!this.telemetryDetail.record(mqttSiteId, data)) {
         this.logger.warn(`${topic}: telemetría detallada sin charger_id válido, descartada`);
       }
+      return;
+    }
+
+    if (matchTopic(topicPattern("central_grid"), topic)) {
+      const data = JSON.parse(payload.toString());
+      if (data && typeof data === "object" && !Array.isArray(data)) this.gridTelemetry.record(mqttSiteId, data);
       return;
     }
 

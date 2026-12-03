@@ -36,6 +36,9 @@ budget_ma = min(
 ```
 
 - `consumo_no_EV_ma` viene de `SUBSTATION_REPORT` (ver [13-firmware-subestacion.md](./13-firmware-subestacion.md)), restando lo que ya consumen los cargadores medido por ellos mismos.
+- **Maestro Arduino con medidor de acometida** (PZEM por línea, `firmware/pintuev-arduino/src/master/grid.cpp`): como no se sabe en qué fases está cada cargador, se asume lo peor (cada amperio EV extra cae en la línea más cargada):
+  `budget = min(max_site × factor, I_EV_actual + min_línea(site_capacity × factor − I_línea))`.
+  Bajar es inmediato; subir, máximo 2 A/s. Sin lectura de alguna línea por 10 s → `static_fallback_current_ma`.
 - Si la sub estación calla más de 60 s, `budget_ma` cae a `static_fallback_current_ma` (configurado por el administrador, conservador por diseño).
 - `factor_seguridad` (ej. 0.9) deja margen sobre el límite físico del breaker/transformador.
 
