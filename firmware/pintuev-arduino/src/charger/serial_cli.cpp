@@ -1,5 +1,9 @@
 #include "serial_cli.h"
 
+#ifdef PINTUEV_INDIVIDUAL
+#include "../master/cli.h"
+#endif
+
 #include <Arduino.h>
 
 #include "app.h"
@@ -22,7 +26,11 @@ void help() {
       "  setadmin <pass>          contraseña admin del panel web (8-63)\n"
       "  setappass <pass>         contraseña del AP propio (8-63, aplica al reiniciar)\n"
       "  setcap <6-48>            tope de corriente del hardware en A\n"
-      "  reboot                   reinicia");
+      "  reboot                   reinicia"
+#ifdef PINTUEV_INDIVIDUAL
+      "\n  m <comando>              comando del maestro interno (m status, m setsite <id>, m setpass <p>...)"
+#endif
+      );
 }
 
 void exec(char* cmd) {
@@ -78,6 +86,10 @@ void exec(char* cmd) {
     } else {
       Serial.println("ERROR: 6-48 A");
     }
+#ifdef PINTUEV_INDIVIDUAL
+  } else if (!strcmp(cmd, "m")) {
+    master::cliExecute(arg);
+#endif
   } else if (!strcmp(cmd, "reboot")) {
     Serial.println("Reiniciando...");
     appScheduleReboot(200);

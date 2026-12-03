@@ -20,6 +20,7 @@ constexpr uint32_t AUTH_TIMEOUT_MS        = 10UL * 60UL * 1000UL;  // autorizado
 constexpr uint32_t STOP_ACK_TIMEOUT_MS    = 10000;  // espera de la telemetría con last_session_id tras un stop
 constexpr uint32_t AUTO_REQ_RETRY_MS      = 30000;  // reintento de auth/request (auto_request_on_plug)
 constexpr uint8_t  AUTO_REQ_MAX_ATTEMPTS  = 3;
+constexpr uint32_t OFFLINE_FALLBACK_MS    = 20000;  // individual: sin servidor tras enchufar => carga local
 constexpr uint32_t ENERGY_PERSIST_MS      = 5UL * 60UL * 1000UL;   // snapshot de energía de sesión a NVS
 constexpr uint8_t  HISTORY_LEN            = 10;     // sesiones recientes para la web
 

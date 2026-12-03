@@ -31,15 +31,27 @@
 
 using namespace master;
 
-void setup() {
+// En el equipo individual (env "individual") el maestro y el cargador
+// comparten chip: src/individual/main.cpp llama a master_setup/master_loop.
+#ifdef PINTUEV_INDIVIDUAL
+#define MASTER_ENTRY(name) master_##name
+#else
+#define MASTER_ENTRY(name) name
+#endif
+
+void MASTER_ENTRY(setup)() {
+#ifndef PINTUEV_INDIVIDUAL
   Serial.begin(115200);
   delay(200);
+#endif
   Serial.printf("\n[SYS] PINTU EV maestro FW %s\n", FW_VERSION);
   otaBegin();  // detecta imagen OTA pendiente de verificación
 
+#ifndef PINTUEV_INDIVIDUAL
   WiFi.mode(WIFI_STA);  // RF encendida antes de generar claves (RNG real)
   WiFi.setHostname(HOSTNAME);
   WiFi.setSleep(false);
+#endif
   storageBegin();
 
   char key[2 * pintuev::LAN_KEY_SIZE + 1];
@@ -54,6 +66,15 @@ void setup() {
   sessionsBegin();
   gridBegin();  // medidor de acometida (tarea propia; no hace nada si grid_lines = 0)
 
+#ifdef PINTUEV_INDIVIDUAL
+  // El WiFi lo maneja el cargador (su panel / setwifi); acá no hay portal.
+  configTime(0, 0, "pool.ntp.org", "time.google.com");
+  lanBegin();
+  uplinkBegin();
+  webBegin();
+  Serial.printf("[SYS] Panel del maestro (servidor MQTT): puerto 8080, usuario '%s'\n", WEB_USER);
+  return;
+#endif
   // Portal WiFiManager protegido con la clave admin (WPA2 exige >= 8 caracteres).
   WiFiManager wm;
   wm.setConnectTimeout(20);
@@ -79,14 +100,18 @@ void setup() {
   Serial.println("[SYS] Listo. Escriba 'status' para ver el estado.");
 }
 
-void loop() {
+void MASTER_ENTRY(loop)() {
   lanLoop();       // RX telemetría + CMD cada 250 ms
   sessionsLoop();  // timeouts, reparto de carga, auth/request, outbox finished
   uplinkLoop();    // MQTT: (re)conexión con backoff, despacho de mensajes
   reportsLoop();   // telemetry/batch, detail, inventory
   otaLoop();
   webLoop();
-  cliLoop();
+#ifndef PINTUEV_INDIVIDUAL
+  cliLoop();       // en el individual la consola es del cargador (reenvía con "m <cmd>")
+#endif
   restartLoop();
+#ifndef PINTUEV_INDIVIDUAL
   delay(1);  // cede CPU a la tarea IDLE / WiFi
+#endif
 }

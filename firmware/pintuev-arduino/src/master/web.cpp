@@ -20,7 +20,11 @@ using namespace pintuev;
 
 namespace {
 
+#ifdef PINTUEV_INDIVIDUAL
+WebServer s_server(8080);  // el 80 es del panel del cargador (mismo chip)
+#else
 WebServer s_server(80);
+#endif
 
 // Toda ruta pasa por aquí: sin credenciales válidas no se ve ni el HTML.
 bool authorized() {

@@ -17,7 +17,13 @@ uint8_t g_lanKey[LAN_KEY_SIZE];
 bool g_lanKeyGeneratedNow = false;
 uint16_t g_bootCtr = 0;
 
+#ifdef PINTUEV_INDIVIDUAL
+// El cargador del mismo chip usa "pintuev" con claves homónimas (admin_pass,
+// boot_ctr, lan_key): el maestro va en su propio namespace.
+static const char* NS = "pintuev_m";
+#else
 static const char* NS = "pintuev";
+#endif
 
 static void loadStr(Preferences& p, const char* key, char* out, size_t cap, const char* def) {
   String v = p.getString(key, def);
@@ -70,7 +76,12 @@ void storageBegin() {
   loadStr(p, "mq_user", g_settings.mqttUser, sizeof(g_settings.mqttUser), "");
   loadStr(p, "mq_pass", g_settings.mqttPass, sizeof(g_settings.mqttPass), "");
   loadStr(p, "site_id", g_settings.siteId, sizeof(g_settings.siteId), "");
+  #ifdef PINTUEV_INDIVIDUAL
+  // Individual = enchufar y cargar: el maestro pide autorización solo.
+  g_settings.autoRequestOnPlug = p.getBool("auto_req", true);
+#else
   g_settings.autoRequestOnPlug = p.getBool("auto_req", false);
+#endif
   g_settings.localMode = p.getBool("local_mode", false);
   // isKey: "borrar CA" guarda "" a propósito, y eso NO debe volver a la embebida.
   g_settings.caPem = p.isKey("mq_ca") ? p.getString("mq_ca", "") : String(DEFAULT_MQTT_CA_PEM);

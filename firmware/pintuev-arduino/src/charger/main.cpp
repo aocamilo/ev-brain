@@ -40,7 +40,13 @@ uint32_t lastPrintMs = 0;
 bool cmdSeen = false;  // al menos un CMD válido del maestro en este arranque
 String apSsid;
 
+#ifdef PINTUEV_INDIVIDUAL
+// Equipo individual: siempre "esclavo" de su maestro interno (que habla con el
+// servidor y abre sesiones al enchufar, o locales si no hay servidor).
+bool readAutonomousPin() { return false; }
+#else
 bool readAutonomousPin() { return digitalRead(cfg::PIN_SELECTOR_MODO) == LOW; }
+#endif
 
 void onCmd(const CmdPayload& c) {
   if (!app.slaveMode) return;  // en autónomo los CMD del maestro se ignoran
@@ -48,7 +54,21 @@ void onCmd(const CmdPayload& c) {
   app.session.onMasterCmd(c, millis(), app.meter.totalWh());
 }
 
+#ifdef PINTUEV_INDIVIDUAL
+// Una imagen de "cargador" suelto dejaría al equipo individual sin servidor:
+// se rechaza. El individual se actualiza como "central" (imagen individual).
+void onOta(const OtaPayload& p) {
+  OtaStatusPayload s{};
+  s.ota_id = p.ota_id;
+  s.state = static_cast<uint8_t>(OtaState::FAILED);
+  s.error_code = -200;  // imagen de cargador no aplica a un equipo individual
+  strncpy(s.version, FW_VERSION, FW_VERSION_LEN - 1);
+  app.lan.sendOtaStatus(s);
+  Serial.println("[OTA] Rechazada: imagen de cargador en equipo individual (actualizar como central)");
+}
+#else
 void onOta(const OtaPayload& p) { ota::onRequest(p, appBusy()); }
+#endif
 
 bool sendOtaStatus(const OtaStatusPayload& s) { return app.lan.sendOtaStatus(s); }
 
@@ -193,8 +213,14 @@ void appPrintStatus() {
   Serial.println("===================================================");
 }
 
+#ifdef PINTUEV_INDIVIDUAL
+#define CHARGER_ENTRY(name) charger_##name
+#else
+#define CHARGER_ENTRY(name) name
+#endif
+
 // ---------------------------------------------------------------------- setup
-void setup() {
+void CHARGER_ENTRY(setup)() {
   // 1) Salidas seguras ANTES de cualquier otra cosa.
   pilot_hw::begin();
 
@@ -259,7 +285,7 @@ void setup() {
 }
 
 // ----------------------------------------------------------------------- loop
-void loop() {
+void CHARGER_ENTRY(loop)() {
   const uint32_t now = millis();
 
   // --- Selector de modo (conmutable en caliente, 2 lecturas iguales) ---
@@ -329,11 +355,14 @@ void loop() {
   }
 
   // --- Salud de la imagen (rollback) ---
+  // En el individual decide el maestro (imagen válida = MQTT conectado).
+#ifndef PINTUEV_INDIVIDUAL
   {
     const bool masterNotRequired = !app.slaveMode || !config_store::provisioned(app.cfg);
     const bool healthy = cmdSeen || (masterNotRequired && now >= cfg::HEALTHY_AUTONOMOUS_MS);
     ota::rollbackLoop(now, healthy);
   }
+#endif
 
   led::show(ledPattern(), now);
 

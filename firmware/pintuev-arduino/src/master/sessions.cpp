@@ -31,6 +31,7 @@ struct AutoReq {
   bool active;
   uint8_t attempts;
   uint32_t lastMs;
+  uint32_t sinceMs;  // cuándo se conectó el EV (para el respaldo sin servidor del equipo individual)
 };
 AutoReq s_autoReq[MAX_CHARGERS + 1];
 
@@ -372,8 +373,26 @@ void autoRequestLoop() {
       a.active = false;
       continue;
     }
+#ifdef PINTUEV_INDIVIDUAL
+    // Equipo individual: sin servidor (sin internet o sin respuesta) la carga
+    // NO se bloquea. Se abre una sesión local, que queda en la telemetría de
+    // energía pero no se cobra. Un "no autorizado" explícito del servidor
+    // desactiva el pedido (sessionsOnAuthResponse) y NUNCA llega acá.
+    const bool noServer = !uplinkConnected() && since(a.sinceMs) >= OFFLINE_FALLBACK_MS;
+    const bool noAnswer = a.attempts >= AUTO_REQ_MAX_ATTEMPTS && since(a.lastMs) >= AUTO_REQ_RETRY_MS;
+    if (noServer || noAnswer) {
+      a.active = false;
+      Serial.printf("[SES] Sin %s: carga local en cargador %u (no se cobra)\n",
+                    noServer ? "servidor" : "respuesta del servidor", id);
+      createSession(id, SessionOrigin::LOCAL, I_MAX_MA, 0);
+      continue;
+    }
+#endif
     if (!uplinkConnected() || since(a.lastMs) < AUTO_REQ_RETRY_MS) continue;
     if (a.attempts >= AUTO_REQ_MAX_ATTEMPTS) {
+#ifdef PINTUEV_INDIVIDUAL
+      continue;  // se espera AUTO_REQ_RETRY_MS desde el último intento y cae al respaldo local
+#endif
       Serial.printf("[SES] auth/request cargador %u sin respuesta tras %u intentos\n", id, a.attempts);
       a.active = false;
       continue;
@@ -460,7 +479,7 @@ void sessionsOnTelemetry(uint8_t id, const TelemetryPayload* prev, const Telemet
       publishEvent(id, "plugged");
       if (g_settings.autoRequestOnPlug && g_sessions[id].phase == SessionPhase::NONE) {
         // Una vez por enchufada; el primer intento sale en el siguiente loop.
-        s_autoReq[id] = AutoReq{true, 0, millis() - AUTO_REQ_RETRY_MS};
+        s_autoReq[id] = AutoReq{true, 0, millis() - AUTO_REQ_RETRY_MS, millis()};
       }
     } else if (evPrev && !evNow) {
       publishEvent(id, "unplugged");

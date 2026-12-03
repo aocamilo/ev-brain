@@ -3,6 +3,10 @@
 #include <WiFi.h>
 #include <WiFiUdp.h>
 
+#ifdef PINTUEV_INDIVIDUAL
+#include "pintuev_loopback.h"
+#endif
+
 using namespace pintuev;
 
 static WiFiUDP udp;
@@ -10,6 +14,10 @@ static WiFiUDP udp;
 void LanLink::begin(const ChargerConfig* cfg) {
   cfg_ = cfg;
   seq_ = 0;  // seq arranca en 0 en cada boot; boot_ctr ya se incrementó en NVS
+#ifdef PINTUEV_INDIVIDUAL
+  started_ = true;  // equipo individual: el maestro está en el mismo chip (enlace en memoria)
+  return;
+#endif
   started_ = udp.begin(UDP_PORT_TO_CHARGER) == 1;
   if (!started_) Serial.println("[LAN] ERROR: no se pudo abrir el puerto UDP");
 }
@@ -18,6 +26,10 @@ void LanLink::poll(CmdHandler onCmd, OtaHandler onOta) {
   if (!started_) return;
   static uint8_t buf[MAX_FRAME_SIZE];
   for (int n = 0; n < 4; n++) {  // máximo 4 datagramas por vuelta del loop
+#ifdef PINTUEV_INDIVIDUAL
+    int len = static_cast<int>(loopback::pop(loopback::Dir::TO_CHARGER, buf, sizeof(buf)));
+    if (len <= 0) return;
+#else
     int size = udp.parsePacket();
     if (size <= 0) return;
     if (size > static_cast<int>(sizeof(buf))) {
@@ -26,6 +38,7 @@ void LanLink::poll(CmdHandler onCmd, OtaHandler onOta) {
       continue;
     }
     int len = udp.read(buf, sizeof(buf));
+#endif
     // Sin provisionar no hay clave con qué validar: se descarta todo.
     if (len <= 0 || !config_store::provisioned(*cfg_)) continue;
 
@@ -88,7 +101,11 @@ void LanLink::poll(CmdHandler onCmd, OtaHandler onOta) {
 }
 
 bool LanLink::send(MsgType type, const void* payload, uint16_t len) {
+#ifdef PINTUEV_INDIVIDUAL
+  if (!started_ || !config_store::provisioned(*cfg_)) return false;
+#else
   if (!started_ || !config_store::provisioned(*cfg_) || WiFi.status() != WL_CONNECTED) return false;
+#endif
   uint8_t frame[MAX_FRAME_SIZE];
   size_t n = encodeFrame(cfg_->lanKey, type, cfg_->chargerId, ID_MASTER, cfg_->bootCtr, seq_++, payload, len,
                          frame, sizeof(frame));
@@ -96,8 +113,12 @@ bool LanLink::send(MsgType type, const void* payload, uint16_t len) {
     stats_.txFail++;
     return false;
   }
+#ifdef PINTUEV_INDIVIDUAL
+  bool ok = pintuev::loopback::push(pintuev::loopback::Dir::TO_MASTER, frame, n);
+#else
   bool ok = udp.beginPacket(WiFi.broadcastIP(), UDP_PORT_TO_MASTER) == 1 && udp.write(frame, n) == n &&
             udp.endPacket() == 1;
+#endif
   if (ok) stats_.tx++;
   else stats_.txFail++;
   return ok;

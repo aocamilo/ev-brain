@@ -61,7 +61,7 @@ void cmdSetBroker(char* args) {
   scheduleRestart(500);
 }
 
-void execute(char* line) {
+void executeImpl(char* line) {
   while (*line == ' ') line++;
   char* args = strchr(line, ' ');
   if (args) {
@@ -94,6 +94,8 @@ void execute(char* line) {
 }
 
 }  // namespace
+
+void cliExecute(char* line) { executeImpl(line); }
 
 void printStatus() {
   Serial.printf("=== PINTU EV maestro FW %s, uptime %lus, boot_ctr %u ===\n", FW_VERSION,
@@ -132,7 +134,7 @@ void cliLoop() {
     if (ch == '\r') continue;
     if (ch == '\n') {
       s_line[s_len] = '\0';
-      execute(s_line);
+      executeImpl(s_line);
       s_len = 0;
     } else if (s_len < sizeof(s_line) - 1) {
       s_line[s_len++] = ch;

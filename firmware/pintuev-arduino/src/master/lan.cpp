@@ -4,6 +4,9 @@
 #include <WiFiUdp.h>
 
 #include "ota.h"
+#ifdef PINTUEV_INDIVIDUAL
+#include "pintuev_loopback.h"
+#endif
 #include "sessions.h"
 #include "storage.h"
 #include "util.h"
@@ -31,6 +34,14 @@ bool chargerOnline(uint8_t id) {
 }
 
 static void sendFrame(uint8_t id, MsgType type, const void* payload, uint16_t len) {
+#ifdef PINTUEV_INDIVIDUAL
+  // Equipo individual: el "cargador" vive en el mismo chip (id 1). Misma
+  // trama v2 (HMAC + anti-replay), transporte en memoria en vez de UDP.
+  if (id != 1) return;
+  size_t n = encodeFrame(g_lanKey, type, ID_MASTER, id, g_bootCtr, s_txSeq++, payload, len, s_txBuf,
+                         sizeof(s_txBuf));
+  if (n > 0) loopback::push(loopback::Dir::TO_CHARGER, s_txBuf, n);
+#else
   if (!s_udpStarted || WiFi.status() != WL_CONNECTED) return;
   size_t n = encodeFrame(g_lanKey, type, ID_MASTER, id, g_bootCtr, s_txSeq++, payload, len, s_txBuf,
                          sizeof(s_txBuf));
@@ -42,6 +53,7 @@ static void sendFrame(uint8_t id, MsgType type, const void* payload, uint16_t le
     s_udp.write(s_txBuf, n);
     s_udp.endPacket();
   }
+#endif
 }
 
 void lanSendOta(uint8_t id, const OtaPayload& p) { sendFrame(id, MsgType::OTA, &p, sizeof(p)); }
@@ -97,12 +109,23 @@ static void handlePacket(size_t len, IPAddress from) {
 
 void lanBegin() {
   memset(g_chargers, 0, sizeof(g_chargers));
+#ifdef PINTUEV_INDIVIDUAL
+  Serial.println("[LAN] Equipo individual: enlace interno con el cargador (sin UDP)");
+  return;
+#endif
   s_udpStarted = s_udp.begin(UDP_PORT_TO_MASTER);
   Serial.printf("[LAN] UDP %u %s, boot_ctr=%u\n", UDP_PORT_TO_MASTER, s_udpStarted ? "OK" : "FALLO",
                 g_bootCtr);
 }
 
 void lanLoop() {
+#ifdef PINTUEV_INDIVIDUAL
+  for (int i = 0; i < 8; i++) {
+    const size_t n = loopback::pop(loopback::Dir::TO_MASTER, s_rxBuf, sizeof(s_rxBuf));
+    if (n == 0) break;
+    handlePacket(n, IPAddress(127, 0, 0, 1));
+  }
+#else
   if (!s_udpStarted) {
     if (WiFi.status() == WL_CONNECTED) s_udpStarted = s_udp.begin(UDP_PORT_TO_MASTER);
     return;
@@ -119,12 +142,17 @@ void lanLoop() {
     int n = s_udp.read(s_rxBuf, sizeof(s_rxBuf));
     if (n > 0) handlePacket((size_t)n, from);
   }
+#endif
 
   // CMD = estado deseado, idempotente: se reenvía a TODOS los slots, haya o
   // no sesión (sin sesión => authorize=0, session_id=0).
   if (since(s_lastCmdMs) >= CMD_INTERVAL_MS) {
     s_lastCmdMs = millis();
+#ifdef PINTUEV_INDIVIDUAL
+    for (uint8_t id = 1; id <= 1; id++) {
+#else
     for (uint8_t id = 1; id <= MAX_CHARGERS; id++) {
+#endif
       CmdPayload cmd;
       sessionsBuildCmd(id, cmd);
       sendFrame(id, MsgType::CMD, &cmd, sizeof(cmd));

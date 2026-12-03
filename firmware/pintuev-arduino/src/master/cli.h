@@ -5,6 +5,7 @@
 namespace master {
 
 void cliLoop();
+void cliExecute(char* line);  // una línea ya leída (el equipo individual la recibe del CLI del cargador)
 void printStatus();
 
 }  // namespace master

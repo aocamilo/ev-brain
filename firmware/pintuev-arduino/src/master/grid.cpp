@@ -84,6 +84,11 @@ const char* gridModeText(uint8_t lines) {
 }
 
 void gridBegin() {
+#ifdef PINTUEV_INDIVIDUAL
+  // Equipo individual: Serial1 es del PZEM del propio cargador. Sin medidor de acometida.
+  s_lines = 0;
+  return;
+#endif
   s_lines = g_settings.gridLines;
   if (s_task) return;
   // Se crea siempre (barata cuando lines == 0) para poder activar el medidor
@@ -94,6 +99,12 @@ void gridBegin() {
 
 void gridSetLines(uint8_t lines) {
   if (lines != 0 && lines != 2 && lines != 3) return;
+#ifdef PINTUEV_INDIVIDUAL
+  if (lines != 0) {
+    Serial.println("[GRID] No disponible en el equipo individual");
+    return;
+  }
+#endif
   g_settings.gridLines = lines;
   saveSettings();
   portENTER_CRITICAL(&s_mux);
