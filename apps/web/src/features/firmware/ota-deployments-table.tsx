@@ -13,6 +13,8 @@ const STATE: Record<OtaState, { label: string; variant: "default" | "secondary" 
   success: { label: "completada", variant: "default" },
   failed: { label: "falló", variant: "destructive" },
   rejected_busy: { label: "rechazada (ocupado)", variant: "destructive" },
+  // Sin noticias del equipo en 15 min (apagado/sin red). Si reporta después, se actualiza solo.
+  timed_out: { label: "no responde", variant: "destructive" },
 };
 
 export function OtaDeploymentsTable({ siteId }: { siteId: string }) {

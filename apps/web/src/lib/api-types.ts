@@ -106,7 +106,7 @@ export interface FirmwareRelease {
   createdAt: string;
 }
 
-export type OtaState = "pending" | "downloading" | "success" | "failed" | "rejected_busy";
+export type OtaState = "pending" | "downloading" | "success" | "failed" | "rejected_busy" | "timed_out";
 
 export interface OtaDeployment {
   id: number;

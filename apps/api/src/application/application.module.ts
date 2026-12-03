@@ -171,8 +171,8 @@ import { GetFirmwareDownloadUseCase } from "./use-cases/get-firmware-download.us
     },
     {
       provide: ListOtaDeploymentsUseCase,
-      useFactory: (deploymentRepo) => new ListOtaDeploymentsUseCase(deploymentRepo),
-      inject: [OTA_DEPLOYMENT_REPOSITORY],
+      useFactory: (deploymentRepo, clock) => new ListOtaDeploymentsUseCase(deploymentRepo, clock),
+      inject: [OTA_DEPLOYMENT_REPOSITORY, CLOCK],
     },
     {
       provide: GetSiteDevicesUseCase,

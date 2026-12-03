@@ -62,6 +62,28 @@ export function shouldApplyOtaReport(current: string, incoming: OtaState): boole
   return true;
 }
 
+/**
+ * Sin noticias del equipo durante este tiempo, un despliegue "pending" o
+ * "downloading" se muestra como "timed_out" (equipo apagado, sin red, o se
+ * reinició a mitad). La descarga reporta cada 10 %, así que 15 min de
+ * silencio no es una descarga lenta. El link firmado dura ~1 h.
+ */
+export const OTA_STALE_AFTER_MS = 15 * 60_000;
+
+/** Estado que ve el panel: el de la fila, o "timed_out" si quedó colgado. */
+export type OtaDisplayState = OtaState | "timed_out";
+
+/**
+ * Se calcula al leer, nunca se guarda: la fila sigue "pending"/"downloading"
+ * para que un reporte tardío del equipo (p. ej. success tras reconectar)
+ * todavía se aplique.
+ */
+export function effectiveOtaState(state: string, updatedAt: Date, now: Date): OtaDisplayState {
+  const open = state === "pending" || state === "downloading";
+  if (open && now.getTime() - updatedAt.getTime() > OTA_STALE_AFTER_MS) return "timed_out";
+  return state as OtaState;
+}
+
 export function normalizeProgressPct(state: OtaState, progressPct: unknown): number {
   if (state === "success") return 100;
   const value = typeof progressPct === "number" && Number.isFinite(progressPct) ? Math.round(progressPct) : 0;
